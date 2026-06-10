@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Sign in to Proscout." />
+    <title>Proscout | Sign in</title>
+    <link rel="stylesheet" href="./landing.css" />
+  </head>
+  <body data-auth-page="gate">
+    <main class="auth-page">
+      <canvas id="heroCanvas" aria-hidden="true"></canvas>
+
+      <section class="auth-shell">
+        <div class="auth-copy">
+          <a class="brand" href="./index.html" aria-label="Proscout home">
+            <span>P</span>
+            <strong>Proscout</strong>
+          </a>
+
+          <p class="eyebrow">Autonomous GTM intelligence</p>
+          <h1>Turn buyer movement into booked conversations.</h1>
+          <p>
+            Sign in to access your Proscout command center, review buying signals, run agents,
+            approve outreach, and track what the system learns.
+          </p>
+
+          <div class="auth-highlights" aria-label="What Proscout does">
+            <div>
+              <strong>Detect</strong>
+              <span>Finds hiring, funding, review, news, and tech-stack signals.</span>
+            </div>
+            <div>
+              <strong>Research</strong>
+              <span>Enriches accounts, contacts, pain points, and CRM context.</span>
+            </div>
+            <div>
+              <strong>Execute</strong>
+              <span>Writes, routes, logs, follows up, and learns from outcomes.</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="auth-card" aria-label="Authentication">
+          <div class="auth-card-head">
+            <div>
+              <p class="eyebrow">Secure workspace</p>
+              <h2 id="authTitle">Sign in to Proscout</h2>
+            </div>
+            <span class="auth-status" id="authStatus">Loading</span>
+          </div>
+
+          <div class="auth-mount" id="authMount"></div>
+        </aside>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script src="./clerk-config.js" defer></script>
+    <script src="./auth.js" defer></script>
+    <script src="./landing.js" defer></script>
+  </body>
+</html>

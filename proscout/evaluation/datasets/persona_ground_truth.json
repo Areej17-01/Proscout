@@ -1,0 +1,10 @@
+[
+  {
+    "id": "persona_001",
+    "role": "VP Sales",
+    "communication_style": "direct",
+    "preferred_channel": "email",
+    "pain_points": ["pipeline consistency", "rep productivity", "forecast accuracy"]
+  }
+]
+

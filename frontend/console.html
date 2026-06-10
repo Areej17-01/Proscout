@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Proscout autonomous outbound sales console." />
+    <title>Proscout Console</title>
+    <link rel="stylesheet" href="./console.css" />
+  </head>
+  <body data-auth-page="app">
+    <div class="app-loading" id="appLoading">
+      <span class="loading-dot" aria-hidden="true"></span>
+      <span>Loading Proscout...</span>
+    </div>
+
+    <div class="app-shell" id="protectedApp" hidden>
+      <aside class="sidebar" aria-label="Workspace navigation">
+        <a class="brand" href="./console.html" aria-label="Proscout console">
+          <span>P</span>
+          <strong>Proscout</strong>
+        </a>
+
+        <nav class="sidebar-nav" aria-label="Console sections">
+          <a class="nav-link is-active" data-section="dashboard" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z" /></svg>
+            Dashboard
+          </a>
+          <a class="nav-link" data-section="campaigns" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l10 5V6L7 11H4zM7 13v5M17 9.5h3M18 14l2 1.2M18 7l2-1.2" /></svg>
+            Campaigns
+          </a>
+          <a class="nav-link" data-section="leads" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-8 0M4 20a6 6 0 0 1 12 0M17 8a3 3 0 0 1 0 6M18.5 17a5 5 0 0 1 1.5 3" /></svg>
+            Leads
+          </a>
+          <a class="nav-link" data-section="signals" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 9-13h-6z" /></svg>
+            Signals
+          </a>
+          <a class="nav-link" data-section="messages" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+            Messages
+          </a>
+          <a class="nav-link" data-section="agents" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8zM4 10h4M4 14h4M16 10h4M16 14h4M10 4v4M14 4v4M10 16v4M14 16v4" /></svg>
+            Agents
+          </a>
+          <a class="nav-link" data-section="settings" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 13.2v-2.4l-2-.5-.8-1.8 1.1-1.7-1.7-1.7-1.7 1.1-1.8-.8-.5-2h-2.4l-.5 2-1.8.8-1.7-1.1-1.7 1.7 1.1 1.7-.8 1.8-2 .5v2.4l2 .5.8 1.8-1.1 1.7 1.7 1.7 1.7-1.1 1.8.8.5 2h2.4l.5-2 1.8-.8 1.7 1.1 1.7-1.7-1.1-1.7.8-1.8z" /></svg>
+            Settings
+          </a>
+          <a class="nav-link" data-section="guide" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM8 4v13a3 3 0 0 0 3 3M9 8h6M9 12h5" /></svg>
+            Guide
+          </a>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="api-status" id="apiStatus"><span class="status-dot checking"></span>Checking...</div>
+          <div class="sidebar-divider"></div>
+          <div class="user-button-mount" data-clerk-user id="userButtonMount"></div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <span id="pageTitle">Dashboard</span>
+          <span class="breadcrumb" id="breadcrumb">Proscout / Dashboard</span>
+        </header>
+
+        <div class="content-area">
+          <section class="section is-active" id="section-dashboard">
+            <div class="stat-grid">
+              <article class="stat-card">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-8 0M4 20a6 6 0 0 1 12 0M17 8a3 3 0 0 1 0 6M18.5 17a5 5 0 0 1 1.5 3" /></svg>
+                <strong id="stat-leads">0</strong>
+                <span>Total Leads</span>
+                <small>leads in pipeline</small>
+              </article>
+              <article class="stat-card">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l10 5V6L7 11H4zM7 13v5M17 9.5h3M18 14l2 1.2M18 7l2-1.2" /></svg>
+                <strong id="stat-campaigns">0</strong>
+                <span>Active Campaigns</span>
+                <small>running now</small>
+              </article>
+              <article class="stat-card">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+                <strong id="stat-emails">0</strong>
+                <span>Emails Sent</span>
+                <small>total outreach</small>
+              </article>
+              <article class="stat-card">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v4M17 3v4M4 8h16M5 5h14v15H5zM8 12h3M13 12h3M8 16h3" /></svg>
+                <strong id="stat-meetings">0</strong>
+                <span>Meetings Booked</span>
+                <small>calls scheduled</small>
+              </article>
+            </div>
+
+            <article class="dashboard-card checklist-card">
+              <div class="card-header">
+                <h2>Connect Your Integrations</h2>
+                <span id="integrationProgressText">0 / 6 connected</span>
+              </div>
+              <div class="progress-bar" aria-hidden="true"><span id="integrationProgressFill"></span></div>
+              <div class="integration-grid">
+                <div class="integration-item" data-integration="gmail">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+                  <span><strong>Gmail</strong><small>Email outreach sender</small></span>
+                  <em>Not connected</em>
+                </div>
+                <div class="integration-item" data-integration="hubspot">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12a5 5 0 1 0 5-5M7 12H4M12 7V4M16 8l2-2M16 16l2 2" /></svg>
+                  <span><strong>HubSpot</strong><small>CRM sync and logging</small></span>
+                  <em>Not connected</em>
+                </div>
+                <div class="integration-item" data-integration="notion">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" /></svg>
+                  <span><strong>Notion</strong><small>Playbooks and loss reports</small></span>
+                  <em>Not connected</em>
+                </div>
+                <div class="integration-item" data-integration="slack">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v8M16 3v8M3 8h8M13 8h8M8 13v8M16 13v8M3 16h8M13 16h8" /></svg>
+                  <span><strong>Slack</strong><small>Pipeline alerts</small></span>
+                  <em>Not connected</em>
+                </div>
+                <div class="integration-item" data-integration="whatsapp">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4a7 7 0 1 1 3 3zM9 10c1.2 2.4 2.6 3.8 5 5" /></svg>
+                  <span><strong>WhatsApp</strong><small>Multi-channel outreach</small></span>
+                  <em>Not connected</em>
+                </div>
+                <div class="integration-item" data-integration="apollo">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l3 6 6 1-4.5 4.3 1 6.2L12 17.5l-5.5 3 1-6.2L3 10l6-1z" /></svg>
+                  <span><strong>Apollo.io</strong><small>Lead enrichment</small></span>
+                  <em>Not connected</em>
+                </div>
+              </div>
+            </article>
+
+            <article class="dashboard-card">
+              <h2>Recent Activity</h2>
+              <div class="empty-state">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10l-3 4H7l-3-4zM4 15h5l1.5 2h3l1.5-2h5" /></svg>
+                <strong>No activity yet</strong>
+                <span>Add leads and start a campaign to see activity here.</span>
+              </div>
+            </article>
+          </section>
+
+          <section class="section" id="section-campaigns">
+            <div class="section-header">
+              <h2>Campaigns</h2>
+              <button class="btn-filled" id="btnNewCampaign" type="button">+ New Campaign</button>
+            </div>
+
+            <div class="campaign-list" id="campaignList">
+              <div class="campaign-skeleton" id="campaignSkeleton">
+                <div class="skeleton-row"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+                <div class="skeleton-row"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+                <div class="skeleton-row"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div>
+              </div>
+
+              <div class="empty-state page-empty" id="campaignEmpty" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h3l10 5V6L7 11H4zM7 13v5M17 9.5h3M18 14l2 1.2M18 7l2-1.2" /></svg>
+                <strong>No campaigns yet</strong>
+                <span>Create a campaign to start reaching out to leads.</span>
+                <button class="btn-filled" id="btnFirstCampaign" type="button">Create your first campaign</button>
+              </div>
+
+              <div class="campaign-table-wrap" id="campaignTableWrap" hidden>
+                <table class="campaign-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Status</th>
+                      <th>Leads</th>
+                      <th>Messages</th>
+                      <th>Created</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="campaignTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section class="section" id="section-leads">
+            <div class="section-header lead-section-header">
+              <div class="lead-title-line">
+                <h2>Leads</h2>
+                <span class="count-badge" id="leadCountBadge">0 leads</span>
+              </div>
+              <div class="button-row">
+                <button class="btn-outline" id="btnImportCsv" type="button">Import CSV</button>
+                <button class="btn-filled" id="btnAddLead" type="button">+ Add Lead</button>
+              </div>
+            </div>
+
+            <div class="lead-filter-bar" id="leadFilterBar">
+              <label class="lead-search-field" for="leadSearch">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.3-4.3M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z" /></svg>
+                <input id="leadSearch" type="search" placeholder="Search company or contact..." autocomplete="off" />
+              </label>
+              <select id="leadCampaignFilter" aria-label="Filter by campaign">
+                <option value="">All Campaigns</option>
+              </select>
+              <select id="leadStatusFilter" aria-label="Filter by status">
+                <option value="">All Statuses</option>
+                <option value="new">New</option>
+                <option value="researching">Researching</option>
+                <option value="ready">Ready</option>
+                <option value="outreach_sent">Outreach Sent</option>
+                <option value="replied">Replied</option>
+                <option value="meeting_booked">Meeting Booked</option>
+                <option value="lost">Lost</option>
+              </select>
+              <select id="leadSignalFilter" aria-label="Filter by signal strength">
+                <option value="">All Signals</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <button class="lead-clear-filters" id="leadClearFilters" type="button" hidden>Clear</button>
+            </div>
+
+            <p class="lead-showing-text" id="leadShowingText">Showing 0 of 0 leads</p>
+
+            <div class="campaign-table-wrap lead-table-wrap" id="leadTableWrap" hidden>
+              <table class="campaign-table lead-table">
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>Contact</th>
+                    <th>Campaign</th>
+                    <th>Status</th>
+                    <th>Signal</th>
+                    <th>Added</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="leadTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="empty-state page-empty" id="leadEmpty" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-8 0M4 20a6 6 0 0 1 12 0M17 8a3 3 0 0 1 0 6M18.5 17a5 5 0 0 1 1.5 3" /></svg>
+              <strong>No leads yet</strong>
+              <span id="leadEmptyMessage">No leads yet. Add leads manually or import a CSV.</span>
+              <button class="btn-filled" id="btnFirstLead" type="button">Add your first lead</button>
+            </div>
+
+            <div class="lead-pagination" id="leadPagination" hidden>
+              <button class="btn-outline" id="leadPrevPage" type="button">&larr; Previous</button>
+              <span id="leadPageText">Page 1 of 1</span>
+              <button class="btn-outline" id="leadNextPage" type="button">Next &rarr;</button>
+            </div>
+          </section>
+
+          <section class="section" id="section-signals">
+            <div class="section-header"><h2>Signals</h2></div>
+            <div class="empty-state page-empty">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 9-13h-6z" /></svg>
+              <strong>No signals detected</strong>
+              <span>The Signal Watcher agent will surface buying intent here: hiring spikes, funding rounds, tech stack changes, and news.</span>
+            </div>
+          </section>
+
+          <section class="section" id="section-messages">
+            <div class="section-header"><h2>Messages</h2></div>
+            <div class="empty-state page-empty">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+              <strong>No messages yet</strong>
+              <span>Outreach sent to leads will appear here across email and WhatsApp.</span>
+            </div>
+          </section>
+
+          <section class="section" id="section-agents">
+            <div class="section-header"><h2>Agents</h2></div>
+            <div class="agent-grid">
+              <article class="agent-card"><div><strong>Signal Watcher</strong><span>Idle</span></div><p>Monitors hiring, funding, news, and tech stack signals</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>Lead Researcher</strong><span>Idle</span></div><p>Enriches companies and contacts via Apollo and Clearbit</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>Persona Builder</strong><span>Idle</span></div><p>Builds psychographic profiles of decision makers</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>Message Writer</strong><span>Idle</span></div><p>Writes personalized multi-channel outreach</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>Outreach Executor</strong><span>Idle</span></div><p>Sends emails and WhatsApp messages</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>Follow-up Scheduler</strong><span>Idle</span></div><p>Manages intelligent multi-step follow-up sequences</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>CRM Logger</strong><span>Idle</span></div><p>Keeps HubSpot clean and synchronized</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card"><div><strong>Lost Deal Analyzer</strong><span>Idle</span></div><p>Learns from losses and improves over time</p><small><b>Last run:</b> Never</small></article>
+            </div>
+          </section>
+
+          <section class="section" id="section-settings">
+            <div class="settings-layout">
+              <nav class="settings-nav" aria-label="Settings sections">
+                <button class="settings-link is-active" data-settings-panel="profile" type="button">Profile</button>
+                <button class="settings-link" data-settings-panel="integrations" type="button">Integrations</button>
+                <button class="settings-link" data-settings-panel="api-keys" type="button">API Keys</button>
+                <button class="settings-link" data-settings-panel="notifications" type="button">Notifications</button>
+              </nav>
+
+              <div class="settings-content">
+                <article class="settings-panel is-active" id="settings-profile">
+                  <h2>Profile</h2>
+                  <label for="profileName">Full Name</label>
+                  <input id="profileName" type="text" />
+                  <label for="profileEmail">Email</label>
+                  <input id="profileEmail" type="email" disabled />
+                  <button class="btn-filled" type="button">Save Changes</button>
+                </article>
+                <article class="settings-panel coming-soon" id="settings-integrations">Coming soon</article>
+                <article class="settings-panel coming-soon" id="settings-api-keys">Coming soon</article>
+                <article class="settings-panel coming-soon" id="settings-notifications">Coming soon</article>
+              </div>
+            </div>
+          </section>
+
+          <section class="section" id="section-guide">
+            <div class="section-header"><h2>Guide</h2></div>
+            <div class="guide-timeline">
+              <article class="guide-step"><span>1</span><div><h3>Connect Your Integrations</h3><p>Start in Settings -> Integrations. Connect Gmail for email outreach, Apollo.io for lead enrichment, HubSpot to sync your CRM, Slack for alerts, Notion for playbooks, and WhatsApp for multi-channel outreach. You don't need all of them to start: Gmail and Apollo are enough to run your first campaign.</p><em>Feature available in: Feature 5 - Integrations</em></div></article>
+              <article class="guide-step"><span>2</span><div><h3>Create a Campaign</h3><p>Go to Campaigns and click New Campaign. Give it a name and write your Ideal Customer Profile (ICP): describe exactly who you are targeting by industry, company size, region, job titles, and the problem you solve for them. This ICP is what the agents use to score and prioritize leads.</p><em>Feature available in: Feature 3 - Campaigns</em></div></article>
+              <article class="guide-step"><span>3</span><div><h3>Add Leads</h3><p>Go to Leads and add leads manually or import a CSV. At minimum you need a company name and domain. Everything else, from contact details to tech stack and pain points, gets filled in automatically by the Lead Researcher agent in the next step.</p><em>Feature available in: Feature 4 - Leads</em></div></article>
+              <article class="guide-step"><span>4</span><div><h3>Run the Lead Researcher Agent</h3><p>Select a lead and click Research. The Lead Researcher agent calls Apollo.io and Clearbit to enrich the company with firmographic data, finds the right decision maker contact, verifies their email, and detects what tools they currently use. Results are cached for 30 days so you never pay twice for the same lead.</p><em>Feature available in: Feature 5 - Lead Researcher</em></div></article>
+              <article class="guide-step"><span>5</span><div><h3>Build the Persona</h3><p>After research, click Build Persona. The Persona Builder agent reads the decision maker's LinkedIn posts, writing style, and role context to understand how they communicate and what they care about. It scores them on five dimensions: communication style, pain intensity, decision authority, budget likelihood, and preferred channel.</p><em>Feature available in: Feature 6 - Persona Builder</em></div></article>
+              <article class="guide-step"><span>6</span><div><h3>Generate Outreach</h3><p>Click Write Message. The Message Writer agent uses the lead profile, persona, and your campaign playbook to write three outreach variants: direct, question-based, and value-led. It picks the right channel based on the lead's region and persona. Review the variants and approve one before sending.</p><em>Feature available in: Feature 7 - Message Writer</em></div></article>
+              <article class="guide-step"><span>7</span><div><h3>Send and Track</h3><p>Click Send. The Outreach Executor sends via Gmail or WhatsApp, logs the activity to HubSpot, and notifies your Slack channel. You can track open rates, clicks, and replies in the Messages section. The Follow-up Scheduler automatically queues follow-ups based on engagement, so no manual reminders are needed.</p><em>Feature available in: Feature 8-11 - Outreach</em></div></article>
+              <article class="guide-step"><span>8</span><div><h3>Watch the Signals Feed</h3><p>The Signal Watcher agent runs in the background and monitors hiring spikes, funding announcements, competitor reviews, and tech stack changes. When it detects buying intent at a company, it appears in your Signals feed with a strength score. You can approve it to automatically kick off the research pipeline.</p><em>Feature available in: Feature 15 - Signal Watcher</em></div></article>
+              <article class="guide-step"><span>9</span><div><h3>Review Lost Deals</h3><p>When a deal is marked lost in HubSpot, the Lost Deal Analyzer reads the full conversation history and writes a structured loss report to Notion. Over time, patterns emerge: which personas convert, which messaging angles work, and which industries stall. The system gets smarter with every loss.</p><em>Feature available in: Feature 18 - Lost Deal Analyzer</em></div></article>
+              <article class="guide-step"><span>10</span><div><h3>Read the Analytics</h3><p>The Analytics section shows campaign performance, agent run history, cache hit rates, token usage, and message quality scores from the evaluation framework. Use this to understand what is working and where the pipeline needs tuning.</p><em>Feature available in: Feature 19 - Analytics</em></div></article>
+            </div>
+
+            <article class="faq-card">
+              <h2>Frequently Asked Questions</h2>
+              <div class="faq-item"><h3>Do I need all integrations connected to use Proscout?</h3><p>No. You can start with just Gmail and Apollo.io to run your first full pipeline. HubSpot, Notion, Slack, and WhatsApp add depth but are not required to get started.</p></div>
+              <div class="faq-item"><h3>Does Proscout send emails automatically without my approval?</h3><p>By default, the Message Writer generates drafts and waits for your approval before sending. You can enable auto-send per campaign once you trust the output quality.</p></div>
+              <div class="faq-item"><h3>How does the memory system work?</h3><p>Proscout uses three memory layers. Redis caches lead profiles for 30 days so enrichment APIs are not called twice. Pinecone stores every conversation as embeddings so follow-ups always have full context. PostgreSQL stores outcome patterns so the system learns which approaches work over time.</p></div>
+            </article>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div class="modal-overlay" id="campaignModal" hidden>
+      <div class="modal-card campaign-modal-card" role="dialog" aria-modal="true" aria-labelledby="campaignModalTitle">
+        <button class="modal-close" id="btnCloseCampaignModal" type="button" aria-label="Close campaign modal">x</button>
+        <h2 id="campaignModalTitle">New Campaign</h2>
+        <form id="campaignForm" novalidate>
+          <label for="campaignName">Campaign Name *</label>
+          <input id="campaignName" type="text" placeholder="e.g. SaaS Founders Q3" maxlength="80" />
+          <p class="field-error" id="campaignNameError"></p>
+
+          <label for="campaignDesc">Description</label>
+          <textarea id="campaignDesc" rows="2" placeholder="What is this campaign about?"></textarea>
+
+          <label for="campaignIcp">Ideal Customer Profile *</label>
+          <textarea
+            id="campaignIcp"
+            rows="4"
+            placeholder="Describe exactly who you are targeting: industry, company size, region, job titles, and the problem you solve for them. e.g. B2B SaaS companies with 10-200 employees in North America, targeting VP of Sales or RevOps leads who are scaling their outbound motion."
+          ></textarea>
+          <p class="field-error" id="campaignIcpError"></p>
+
+          <div id="campaignStatusField" hidden>
+            <label for="campaignStatus">Status</label>
+            <select id="campaignStatus">
+              <option value="draft">Setting Up</option>
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="completed">Completed</option>
+            </select>
+          </div>
+
+          <div class="modal-footer">
+            <button class="btn-ghost" id="btnCancelCampaign" type="button">Cancel</button>
+            <button class="btn-filled" id="btnSaveCampaign" type="submit">Save Campaign</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="deleteCampaignModal" hidden>
+      <div class="modal-card delete-modal-card" role="dialog" aria-modal="true" aria-labelledby="deleteCampaignTitle">
+        <h2 id="deleteCampaignTitle">Delete Campaign?</h2>
+        <p>This will permanently delete the campaign and cannot be undone.</p>
+        <div class="modal-footer">
+          <button class="btn-ghost" id="btnCancelDeleteCampaign" type="button">Cancel</button>
+          <button class="btn-danger" id="btnConfirmDeleteCampaign" type="button">Delete</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="lead-panel-overlay" id="leadPanelOverlay" hidden></div>
+    <aside class="lead-detail-panel" id="leadDetailPanel" aria-hidden="true">
+      <button class="modal-close" id="btnCloseLeadPanel" type="button" aria-label="Close lead panel">x</button>
+      <div class="lead-panel-header">
+        <h2 id="leadPanelCompany">Lead</h2>
+        <span id="leadPanelDomain"></span>
+        <div class="lead-panel-pills">
+          <span id="leadPanelStatus"></span>
+          <span id="leadPanelSignal"></span>
+        </div>
+      </div>
+      <div class="lead-panel-tabs" role="tablist" aria-label="Lead details">
+        <button class="lead-tab is-active" data-lead-tab="overview" type="button">Overview</button>
+        <button class="lead-tab" data-lead-tab="messages" type="button">Messages</button>
+        <button class="lead-tab" data-lead-tab="agent-runs" type="button">Agent Runs</button>
+      </div>
+      <div class="lead-panel-body">
+        <div class="lead-tab-panel is-active" id="leadTabOverview"></div>
+        <div class="lead-tab-panel" id="leadTabMessages">
+          <div class="panel-empty">No messages yet</div>
+        </div>
+        <div class="lead-tab-panel" id="leadTabAgentRuns">
+          <div class="panel-empty">No agent runs yet</div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="modal-overlay" id="leadModal" hidden>
+      <div class="modal-card lead-modal-card" role="dialog" aria-modal="true" aria-labelledby="leadModalTitle">
+        <button class="modal-close" id="btnCloseLeadModal" type="button" aria-label="Close lead modal">x</button>
+        <h2 id="leadModalTitle">Add Lead</h2>
+        <form id="leadForm" novalidate>
+          <div class="lead-form-grid">
+            <div class="form-field full">
+              <label for="leadCompanyName">Company Name *</label>
+              <input id="leadCompanyName" type="text" maxlength="120" autocomplete="organization" />
+              <p class="field-error" id="leadCompanyError"></p>
+              <p class="field-warning" id="leadCompanyWarning"></p>
+            </div>
+
+            <div class="form-field">
+              <label for="leadCompanyDomain">Company Domain</label>
+              <input id="leadCompanyDomain" type="text" placeholder="acme.com" autocomplete="url" />
+            </div>
+            <div class="form-field">
+              <label for="leadCompanySize">Company Size</label>
+              <select id="leadCompanySize">
+                <option value="">Unknown</option>
+                <option value="1-10">1-10</option>
+                <option value="11-50">11-50</option>
+                <option value="51-200">51-200</option>
+                <option value="201-500">201-500</option>
+                <option value="500+">500+</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label for="leadIndustry">Industry</label>
+              <input id="leadIndustry" type="text" list="leadIndustryOptions" />
+              <datalist id="leadIndustryOptions">
+                <option value="SaaS"></option>
+                <option value="Fintech"></option>
+                <option value="HR Tech"></option>
+                <option value="Healthcare"></option>
+                <option value="E-commerce"></option>
+                <option value="Logistics"></option>
+                <option value="EdTech"></option>
+                <option value="MarTech"></option>
+                <option value="DevTools"></option>
+                <option value="Cybersecurity"></option>
+                <option value="Other"></option>
+              </datalist>
+            </div>
+            <div class="form-field">
+              <label for="leadCountry">Country</label>
+              <input id="leadCountry" type="text" autocomplete="country-name" />
+            </div>
+
+            <div class="form-field">
+              <label for="leadCampaignId">Assign to Campaign</label>
+              <select id="leadCampaignId">
+                <option value="">Not assigned</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="leadSignalType">Signal Type</label>
+              <select id="leadSignalType">
+                <option value="manual">Manual</option>
+                <option value="hiring">Hiring</option>
+                <option value="funding">Funding</option>
+                <option value="news">News</option>
+                <option value="tech_change">Tech Change</option>
+              </select>
+            </div>
+
+            <div class="form-field" id="leadSignalStrengthField" hidden>
+              <label for="leadSignalStrength">Signal Strength</label>
+              <select id="leadSignalStrength">
+                <option value="">Select strength</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+            <div class="form-field lead-grid-spacer"></div>
+
+            <div class="form-divider full">Contact Information (optional)</div>
+
+            <div class="form-field">
+              <label for="leadContactName">Contact Name</label>
+              <input id="leadContactName" type="text" autocomplete="name" />
+            </div>
+            <div class="form-field">
+              <label for="leadContactTitle">Contact Title</label>
+              <input id="leadContactTitle" type="text" />
+            </div>
+
+            <div class="form-field">
+              <label for="leadContactEmail">Contact Email</label>
+              <input id="leadContactEmail" type="email" autocomplete="email" />
+            </div>
+            <div class="form-field">
+              <label for="leadContactLinkedin">LinkedIn URL</label>
+              <input id="leadContactLinkedin" type="url" />
+            </div>
+
+            <div class="form-field full">
+              <label for="leadNotes">Notes</label>
+              <textarea id="leadNotes" rows="3"></textarea>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button class="btn-ghost" id="btnCancelLead" type="button">Cancel</button>
+            <button class="btn-filled" id="btnSaveLead" type="submit">Save Lead</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="csvModal" hidden>
+      <div class="modal-card csv-modal-card" role="dialog" aria-modal="true" aria-labelledby="csvModalTitle">
+        <button class="modal-close" id="btnCloseCsvModal" type="button" aria-label="Close CSV import modal">x</button>
+        <h2 id="csvModalTitle">Import Leads from CSV</h2>
+        <div class="csv-drop-zone" id="csvDropZone">
+          <input id="csvFileInput" type="file" accept=".csv,text/csv" hidden />
+          <strong>Drop your CSV here or click to browse</strong>
+          <span>CSV files only</span>
+        </div>
+        <p class="csv-file-name" id="csvFileName"></p>
+        <div class="csv-preview" id="csvPreview" hidden></div>
+        <div class="csv-mapping" id="csvMapping" hidden></div>
+        <div class="csv-result" id="csvResult" hidden></div>
+        <div class="modal-footer">
+          <button class="btn-ghost" id="btnCancelCsv" type="button">Close</button>
+          <button class="btn-filled" id="btnImportCsvNow" type="button" disabled>Import 0 leads</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="lead-delete-bar" id="leadDeleteBar" hidden>
+      <span>Delete this lead?</span>
+      <div class="button-row">
+        <button class="btn-ghost" id="btnCancelLeadDelete" type="button">Cancel</button>
+        <button class="btn-danger" id="btnConfirmLeadDelete" type="button">Yes, delete</button>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script src="./clerk-config.js" defer></script>
+    <script src="./auth.js" defer></script>
+    <script src="./console.js" defer></script>
+  </body>
+</html>
