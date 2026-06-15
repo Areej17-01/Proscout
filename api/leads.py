@@ -1,22 +1,33 @@
+import asyncio
+import os
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agents.lead_researcher import research_lead as run_lead_research
+from agents.persona_builder import build_persona as run_persona_builder
+from agents.persona_builder import clear_persona_cache
 from database.connection import get_db
-from database.models import Campaign, Lead, LeadProfile, Message, User
+from database.models import AgentRun, Campaign, Lead, LeadProfile, Message, User
 from schemas.leads import (
+    AgentRunResponse,
     CSVImportResponse,
     CompanySearchRequest,
     CompanySearchResponse,
     LeadBulkCreate,
     LeadCreate,
     LeadListResponse,
+    LeadProfileResponse,
     LeadResponse,
     LeadUpdate,
+    PersonaBuildResponse,
+    PersonaCacheClearResponse,
+    PersonaResponse,
+    ResearchLeadResponse,
 )
 
 router = APIRouter(prefix="/api/v1/leads", tags=["leads"])
@@ -49,7 +60,17 @@ def normalized_domain(value: str | None) -> str | None:
         return None
     domain = value.strip().lower()
     domain = domain.removeprefix("https://").removeprefix("http://").removeprefix("www.")
+    domain = domain.split("/")[0]
     return domain.strip("/") or None
+
+
+def backfill_company_name(values: dict[str, object]) -> None:
+    """The user only supplies a domain or a name. Agents fill in the real
+    company name later, but the column is NOT NULL — so seed it from the domain
+    when a name was not provided."""
+    name = values.get("company_name")
+    if not (isinstance(name, str) and name.strip()):
+        values["company_name"] = values.get("company_domain") or "Unknown company"
 
 
 async def ensure_campaign_belongs_to_user(
@@ -84,13 +105,36 @@ def lead_response_select(user_id: UUID):
         LeadProfile.lead_id == Lead.id,
         LeadProfile.persona_profile.is_not(None),
     )
+    persona_profile = (
+        select(LeadProfile.persona_profile)
+        .where(LeadProfile.lead_id == Lead.id)
+        .correlate(Lead)
+        .scalar_subquery()
+    )
     return select(
         Lead,
         campaign_name.label("campaign_name"),
         message_count.label("message_count"),
         has_profile.label("has_profile"),
         has_persona.label("has_persona"),
+        persona_profile.label("persona_profile"),
     ).where(Lead.user_id == user_id)
+
+
+def persona_overall_fit(persona_profile: Any) -> int | None:
+    if not isinstance(persona_profile, dict):
+        return None
+    score = persona_profile.get("persona_score")
+    if not isinstance(score, dict):
+        return None
+    value = score.get("overall_fit")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 def to_response(
@@ -99,6 +143,7 @@ def to_response(
     message_count: int | None,
     has_profile: bool,
     has_persona: bool,
+    persona_profile: Any = None,
 ) -> LeadResponse:
     return LeadResponse(
         id=lead.id,
@@ -119,6 +164,7 @@ def to_response(
         notes=lead.notes,
         has_profile=bool(has_profile),
         has_persona=bool(has_persona),
+        persona_overall_fit=persona_overall_fit(persona_profile),
         message_count=message_count or 0,
         created_at=lead.created_at,
         updated_at=lead.updated_at,
@@ -131,6 +177,47 @@ async def get_lead_response(db: AsyncSession, user_id: UUID, lead_id: UUID) -> L
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
     return to_response(*row)
+
+
+async def reset_research_status(db: AsyncSession, user_id: UUID, lead_id: UUID) -> None:
+    lead = await db.scalar(select(Lead).where(Lead.id == lead_id, Lead.user_id == user_id))
+    if lead is None:
+        return
+    if lead.status == "researching":
+        lead.status = "new"
+        lead.updated_at = datetime.now(UTC)
+        await db.commit()
+
+
+def lead_research_timeout_seconds() -> int:
+    raw_timeout = os.getenv("LEAD_RESEARCH_TIMEOUT_SECONDS", "90")
+    try:
+        timeout = int(raw_timeout)
+    except ValueError:
+        return 90
+    return max(timeout, 30)
+
+
+async def record_research_timeout(
+    db: AsyncSession,
+    user_id: UUID,
+    lead_id: UUID,
+    timeout_seconds: int,
+) -> None:
+    db.add(
+        AgentRun(
+            user_id=user_id,
+            lead_id=lead_id,
+            agent_name="lead_researcher",
+            status="failed",
+            input={"domain": None},
+            output=None,
+            error=f"Research timed out after {timeout_seconds} seconds",
+            tokens_used=0,
+            duration_ms=timeout_seconds * 1000,
+        )
+    )
+    await db.commit()
 
 
 def lead_filters(
@@ -195,7 +282,21 @@ async def create_lead(
 ) -> LeadResponse:
     await ensure_campaign_belongs_to_user(db, user.id, payload.campaign_id)
     values = lead_payload(payload)
-    values["company_domain"] = normalized_domain(values.get("company_domain"))  # type: ignore[arg-type]
+    domain = normalized_domain(values.get("company_domain"))  # type: ignore[arg-type]
+    values["company_domain"] = domain
+    if domain:
+        existing = await db.scalar(
+            select(Lead.id).where(
+                Lead.user_id == user.id,
+                func.lower(Lead.company_domain) == domain,
+            )
+        )
+        if existing is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This domain is already in your pipeline",
+            )
+    backfill_company_name(values)
     lead = Lead(user_id=user.id, status="new", **values)
     db.add(lead)
     await db.flush()
@@ -251,6 +352,7 @@ async def bulk_create_leads(
             continue
 
         values["company_domain"] = domain
+        backfill_company_name(values)
         db.add(Lead(user_id=user.id, status="new", **values))
         imported += 1
         if domain:
@@ -279,6 +381,210 @@ async def search_company(
     )
     row = result.one_or_none()
     return CompanySearchResponse(existing=to_response(*row) if row else None)
+
+
+@router.post("/{lead_id}/research", response_model=ResearchLeadResponse)
+async def research_lead(
+    lead_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResearchLeadResponse:
+    lead = await db.scalar(select(Lead).where(Lead.id == lead_id, Lead.user_id == user.id))
+    if lead is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    if lead.status == "researching":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Already being researched",
+        )
+
+    target = lead.company_domain or lead.company_name or "this lead"
+    lead.status = "researching"
+    lead.updated_at = datetime.now(UTC)
+    await db.commit()
+
+    environment = os.getenv("ENVIRONMENT", "development").strip().lower()
+    if environment == "production":
+        from workers.research_tasks import research_lead_task
+
+        research_lead_task.delay(str(lead.id), str(user.id))
+        return ResearchLeadResponse(
+            status="started",
+            lead_id=lead.id,
+            message=f"Research started for {target}",
+        )
+
+    timeout_seconds = lead_research_timeout_seconds()
+    try:
+        profile = await asyncio.wait_for(
+            run_lead_research(str(lead.id), str(user.id)),
+            timeout=timeout_seconds,
+        )
+    except TimeoutError as exc:
+        await reset_research_status(db, user.id, lead.id)
+        await record_research_timeout(db, user.id, lead.id, timeout_seconds)
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"Research timed out after {timeout_seconds} seconds",
+        ) from exc
+    except ValueError as exc:
+        await reset_research_status(db, user.id, lead.id)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        await reset_research_status(db, user.id, lead.id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Lead research failed",
+        ) from exc
+
+    return ResearchLeadResponse(
+        status="completed",
+        lead_id=lead.id,
+        message=f"Research completed for {profile.get('domain') or target}",
+        profile=profile,
+    )
+
+
+@router.post("/{lead_id}/persona", response_model=PersonaBuildResponse)
+async def build_lead_persona(
+    lead_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> PersonaBuildResponse:
+    lead = await db.scalar(select(Lead).where(Lead.id == lead_id, Lead.user_id == user.id))
+    if lead is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+
+    profile = await db.scalar(select(LeadProfile).where(LeadProfile.lead_id == lead.id))
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Research this lead first before building a persona",
+        )
+
+    if not lead.contact_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No contact found for this lead. Lead Researcher must find a contact first.",
+        )
+
+    try:
+        persona = await run_persona_builder(str(lead.id), str(user.id))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Persona build failed: {exc}",
+        ) from exc
+
+    return PersonaBuildResponse(
+        status="completed",
+        lead_id=lead.id,
+        persona=persona,
+        message=f"Persona built for {lead.contact_name} at {lead.company_name}",
+    )
+
+
+@router.get("/{lead_id}/persona", response_model=PersonaResponse)
+async def get_lead_persona(
+    lead_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> PersonaResponse:
+    result = await db.execute(
+        select(Lead, LeadProfile)
+        .join(LeadProfile, LeadProfile.lead_id == Lead.id)
+        .where(Lead.id == lead_id, Lead.user_id == user.id)
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Persona not found")
+
+    lead, profile = row
+    persona = profile.persona_profile if isinstance(profile.persona_profile, dict) else None
+    if persona is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Persona not found")
+
+    return PersonaResponse(
+        persona=persona,
+        built_at=persona.get("built_at") or profile.cached_at,
+        contact_name=lead.contact_name,
+        contact_title=lead.contact_title,
+    )
+
+
+@router.delete("/{lead_id}/persona/cache", response_model=PersonaCacheClearResponse)
+async def clear_lead_persona_cache(
+    lead_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> PersonaCacheClearResponse:
+    lead = await db.scalar(select(Lead.id).where(Lead.id == lead_id, Lead.user_id == user.id))
+    if lead is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+
+    await clear_persona_cache(str(lead_id))
+    return PersonaCacheClearResponse(status="cleared")
+
+
+@router.get("/{lead_id}/profile", response_model=LeadProfileResponse)
+async def get_lead_profile(
+    lead_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> LeadProfileResponse:
+    result = await db.execute(
+        select(LeadProfile)
+        .join(Lead, Lead.id == LeadProfile.lead_id)
+        .where(LeadProfile.lead_id == lead_id, Lead.user_id == user.id)
+    )
+    profile = result.scalar_one_or_none()
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead profile not found")
+
+    lead = await get_lead_response(db, user.id, lead_id)
+    return LeadProfileResponse(
+        id=profile.id,
+        lead_id=profile.lead_id,
+        raw_enrichment=profile.raw_enrichment,
+        persona_profile=profile.persona_profile,
+        tech_stack=profile.tech_stack,
+        pain_signals=profile.pain_signals,
+        cached_at=profile.cached_at,
+        lead=lead,
+    )
+
+
+@router.get("/{lead_id}/agent-runs", response_model=list[AgentRunResponse])
+async def get_lead_agent_runs(
+    lead_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[AgentRunResponse]:
+    lead_exists = await db.scalar(select(Lead.id).where(Lead.id == lead_id, Lead.user_id == user.id))
+    if lead_exists is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+
+    result = await db.execute(
+        select(AgentRun)
+        .where(AgentRun.lead_id == lead_id, AgentRun.user_id == user.id)
+        .order_by(AgentRun.created_at.desc())
+    )
+    return [
+        AgentRunResponse(
+            id=run.id,
+            agent_name=run.agent_name,
+            status=run.status,
+            input=run.input,
+            output=run.output,
+            error=run.error,
+            tokens_used=run.tokens_used,
+            duration_ms=run.duration_ms,
+            created_at=run.created_at,
+        )
+        for run in result.scalars().all()
+    ]
 
 
 @router.get("/{lead_id}", response_model=LeadResponse)

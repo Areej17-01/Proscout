@@ -62,6 +62,9 @@ function setSection(name) {
   if (sectionName === "leads") {
     Leads.init();
   }
+  if (sectionName === "agents") {
+    AgentsDashboard.init();
+  }
 }
 
 function setApiStatus(state, text) {
@@ -88,13 +91,31 @@ async function checkApiHealth() {
   }
 }
 
-function showToast(message) {
+function showToast(message, action = null, opts = {}) {
   const toast = $("#toast");
   if (!toast) return;
   window.clearTimeout(toastTimer);
-  toast.textContent = message;
+  toast.innerHTML = "";
+  toast.classList.toggle("is-error", Boolean(opts.error));
+  const text = document.createElement("span");
+  text.textContent = message;
+  toast.appendChild(text);
+
+  const duration = action ? 6000 : 2800;
+  if (action && typeof action.onClick === "function") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toast-action";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      toast.classList.remove("is-visible");
+      action.onClick();
+    });
+    toast.appendChild(button);
+  }
+
   toast.classList.add("is-visible");
-  toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2800);
+  toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), duration);
 }
 
 function wait(ms) {
@@ -218,6 +239,8 @@ function iconSvg(name) {
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17zM14 8l2 2" /></svg>',
     delete:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M8 7l1-3h6l1 3M7 7l1 13h8l1-13" /></svg>',
+    external:
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8M11 5h8v8M5 11v8h8" /></svg>',
   };
   return icons[name] || "";
 }
@@ -284,6 +307,42 @@ function statusBlock(campaign) {
     </div>
   `;
 }
+
+const AgentsDashboard = {
+  initialized: false,
+
+  async init() {
+    if (this.initialized) return;
+    this.initialized = true;
+    await this.refreshPersonaBuilder();
+  },
+
+  async refreshPersonaBuilder() {
+    const card = document.querySelector('[data-agent-card="persona_builder"]');
+    const lastRun = card?.querySelector("[data-agent-last-run]");
+    if (!lastRun) return;
+
+    try {
+      const data = await apiFetch("/leads?limit=200&offset=0", { method: "GET" });
+      const personaLeads = (data.items || []).filter((lead) => lead.has_persona);
+      let latest = null;
+      for (const lead of personaLeads) {
+        const runs = await apiFetch(`/leads/${lead.id}/agent-runs`, { method: "GET" });
+        const completed = (runs || [])
+          .filter((run) => run.agent_name === "persona_builder" && run.status === "completed")
+          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+        if (completed && (!latest || new Date(completed.created_at) > new Date(latest.created_at))) {
+          latest = completed;
+        }
+      }
+      lastRun.innerHTML = latest
+        ? `<b>Last run:</b> ${escapeHtml(Leads.timeAgo(latest.created_at))}`
+        : "<b>Last run:</b> Never";
+    } catch {
+      lastRun.innerHTML = "<b>Last run:</b> Never";
+    }
+  },
+};
 
 const Campaigns = {
   items: [],
@@ -384,21 +443,19 @@ const Campaigns = {
 
   openNewModal() {
     this.editing = null;
-    this.clearErrors();
     $("#campaignModalTitle").textContent = "New Campaign";
-    $("#campaignName").value = "";
-    $("#campaignDesc").value = "";
-    $("#campaignIcp").value = "";
-    $("#campaignStatus").value = "draft";
-    $("#campaignStatusField").setAttribute("hidden", "");
-    this.setSaveLoading(false);
+    $("#campaignForm")?.setAttribute("hidden", "");
+    $("#campaignWizard")?.removeAttribute("hidden");
+    this.resetWizard();
     this.showModal("#campaignModal");
-    $("#campaignName").focus();
+    $("#wizName")?.focus();
   },
 
   openEditModal(campaign) {
     this.editing = campaign;
     this.clearErrors();
+    $("#campaignWizard")?.setAttribute("hidden", "");
+    $("#campaignForm")?.removeAttribute("hidden");
     $("#campaignModalTitle").textContent = "Edit Campaign";
     $("#campaignName").value = campaign.name || "";
     $("#campaignDesc").value = campaign.description || "";
@@ -410,11 +467,379 @@ const Campaigns = {
     $("#campaignName").focus();
   },
 
+  // --- 3-step ICP wizard (create mode) ---
+
+  wizard: {
+    step: 1,
+    path: null,
+    domains: [],
+    options: [],
+    selectedOption: null,
+    cycleTimer: null,
+  },
+
+  resetWizard() {
+    this.stopCycling();
+    this.wizard = { step: 1, path: null, domains: [], options: [], selectedOption: null, cycleTimer: null };
+    $("#wizName").value = "";
+    $("#wizDesc").value = "";
+    $("#wizNameError").textContent = "";
+    $("#domainInput").value = "";
+    $("#domainError").textContent = "";
+    $("#guidedIndustry").value = "";
+    $("#guidedSize").value = "";
+    $("#guidedRegion").value = "";
+    $("#guidedJobTitle").value = "";
+    $("#guidedProblem").value = "";
+    $("#guidedError").textContent = "";
+    $("#productDescription").value = "";
+    $("#aiError").textContent = "";
+    $("#generatedIcp").value = "";
+    $("#selectedIcp").value = "";
+    $("#icpOptionCards").innerHTML = "";
+    $("#icpOptionEditWrap").setAttribute("hidden", "");
+    $$("#icpOptionGrid .icp-option-card").forEach((card) => {
+      card.classList.remove("is-selected");
+      card.setAttribute("aria-checked", "false");
+    });
+    this.renderDomainPills();
+    this.updateNext1();
+    this.goToStep(1);
+  },
+
+  selectPath(path) {
+    this.wizard.path = path;
+    $$("#icpOptionGrid .icp-option-card").forEach((card) => {
+      const selected = card.dataset.path === path;
+      card.classList.toggle("is-selected", selected);
+      card.setAttribute("aria-checked", selected ? "true" : "false");
+    });
+    this.updateNext1();
+  },
+
+  updateNext1() {
+    const ready = Boolean($("#wizName").value.trim()) && Boolean(this.wizard.path);
+    const next = $("#wizNext1");
+    if (next) next.disabled = !ready;
+  },
+
+  goToStep(step) {
+    this.wizard.step = step;
+    [1, 2, 3].forEach((n) => {
+      const el = $(`#wizardStep${n}`);
+      if (!el) return;
+      el.toggleAttribute("hidden", n !== step);
+      el.classList.toggle("is-active", n === step);
+    });
+
+    const progress = $("#wizardProgress");
+    if (progress) progress.toggleAttribute("hidden", step === 1);
+    $$(".wizard-dot").forEach((dot) => {
+      dot.classList.toggle("is-active", Number(dot.dataset.dot) === step);
+    });
+    const label = $("#wizardStepLabel");
+    if (label) label.textContent = `Step ${step} of 3`;
+  },
+
+  enterStep2() {
+    const path = this.wizard.path;
+    $("#wizPathSamples").toggleAttribute("hidden", path !== "samples");
+    $("#wizPathGuided").toggleAttribute("hidden", path !== "guided");
+    $("#wizPathAi").toggleAttribute("hidden", path !== "ai");
+    $("#wizardLoading").setAttribute("hidden", "");
+
+    const generate = $("#wizGenerate");
+    const labels = {
+      samples: "Analyze These Companies →",
+      guided: "Generate ICP →",
+      ai: "Suggest My ICP →",
+    };
+    if (generate) {
+      generate.disabled = false;
+      generate.textContent = labels[path] || "Continue →";
+    }
+    this.goToStep(2);
+    if (path === "samples") $("#domainInput")?.focus();
+    if (path === "ai") $("#productDescription")?.focus();
+  },
+
+  // domain tag input (path A)
+  addDomain(raw) {
+    const value = String(raw || "").trim().toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/^www\./, "")
+      .replace(/\/.*$/, "")
+      .replace(/,$/, "");
+    const error = $("#domainError");
+    if (error) error.textContent = "";
+    if (!value) return;
+    if (!/^[^\s]+\.[^\s]+$/.test(value)) {
+      if (error) error.textContent = `"${value}" is not a valid domain.`;
+      return;
+    }
+    if (this.wizard.domains.includes(value)) return;
+    this.wizard.domains.push(value);
+    this.renderDomainPills();
+  },
+
+  removeDomain(value) {
+    this.wizard.domains = this.wizard.domains.filter((domain) => domain !== value);
+    this.renderDomainPills();
+  },
+
+  renderDomainPills() {
+    const container = $("#domainPills");
+    if (!container) return;
+    container.innerHTML = this.wizard.domains
+      .map(
+        (domain) =>
+          `<span class="tag-pill">${escapeHtml(domain)}<button type="button" data-domain="${escapeHtml(domain)}" aria-label="Remove ${escapeHtml(domain)}">&times;</button></span>`,
+      )
+      .join("");
+    container.querySelectorAll("button[data-domain]").forEach((button) => {
+      button.addEventListener("click", () => this.removeDomain(button.dataset.domain));
+    });
+  },
+
+  startCycling(messages) {
+    this.stopCycling();
+    let index = 0;
+    const msg = $("#wizardLoadingMsg");
+    if (msg) msg.textContent = messages[0] || "Working...";
+    this.wizard.cycleTimer = window.setInterval(() => {
+      index = (index + 1) % messages.length;
+      if (msg) msg.textContent = messages[index];
+    }, 1500);
+  },
+
+  stopCycling() {
+    if (this.wizard?.cycleTimer) {
+      window.clearInterval(this.wizard.cycleTimer);
+      this.wizard.cycleTimer = null;
+    }
+  },
+
+  setStep2Loading(isLoading, messages) {
+    const generate = $("#wizGenerate");
+    const back = $("#wizBack2");
+    const loading = $("#wizardLoading");
+    $("#wizPathSamples").toggleAttribute("hidden", isLoading || this.wizard.path !== "samples");
+    $("#wizPathGuided").toggleAttribute("hidden", isLoading || this.wizard.path !== "guided");
+    $("#wizPathAi").toggleAttribute("hidden", isLoading || this.wizard.path !== "ai");
+    if (loading) loading.toggleAttribute("hidden", !isLoading);
+    if (generate) generate.disabled = isLoading;
+    if (back) back.disabled = isLoading;
+    if (isLoading) {
+      this.startCycling(messages);
+    } else {
+      this.stopCycling();
+    }
+  },
+
+  async runStep2() {
+    const path = this.wizard.path;
+    if (path === "samples") return this.runAnalyzeSamples();
+    if (path === "guided") return this.runGenerateIcp();
+    if (path === "ai") return this.runSuggestIcp();
+  },
+
+  async runAnalyzeSamples() {
+    const error = $("#domainError");
+    if (error) error.textContent = "";
+    const pending = $("#domainInput").value.trim();
+    if (pending) this.addDomain(pending);
+    $("#domainInput").value = "";
+    if (this.wizard.domains.length < 2) {
+      if (error) error.textContent = "Add at least 2 domains to continue.";
+      return;
+    }
+
+    const messages = [
+      ...this.wizard.domains.slice(0, 6).map((domain) => `Researching ${domain}...`),
+      "Finding common patterns...",
+      "Generating your ICP...",
+    ];
+    this.setStep2Loading(true, messages);
+    try {
+      const data = await apiFetch("/campaigns/analyze-samples", {
+        method: "POST",
+        body: JSON.stringify({ domains: this.wizard.domains }),
+      });
+      this.showSingleReview(data.icp_description);
+      if (data.suggested_campaign_name && !$("#wizName").value.trim()) {
+        $("#wizName").value = data.suggested_campaign_name;
+      }
+      this.goToStep(3);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      this.setStep2Loading(false);
+    }
+  },
+
+  async runGenerateIcp() {
+    const error = $("#guidedError");
+    if (error) error.textContent = "";
+    const body = {
+      industry: $("#guidedIndustry").value,
+      company_size: $("#guidedSize").value,
+      region: $("#guidedRegion").value,
+      job_title: $("#guidedJobTitle").value.trim(),
+      problem_description: $("#guidedProblem").value.trim(),
+    };
+    if (!body.industry || !body.company_size || !body.region || !body.job_title || !body.problem_description) {
+      if (error) error.textContent = "Please fill in all required fields.";
+      return;
+    }
+
+    this.setStep2Loading(true, ["Generating your ICP...", "Profiling your ideal buyer...", "Writing the campaign target definition..."]);
+    try {
+      const data = await apiFetch("/campaigns/generate-icp", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      this.showSingleReview(data.icp_description);
+      this.goToStep(3);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      this.setStep2Loading(false);
+    }
+  },
+
+  async runSuggestIcp() {
+    const error = $("#aiError");
+    if (error) error.textContent = "";
+    const product = $("#productDescription").value.trim();
+    if (product.length < 50) {
+      if (error) error.textContent = "Please write at least 50 characters describing your product.";
+      return;
+    }
+
+    this.setStep2Loading(true, [
+      "Thinking about your ideal customer...",
+      "Exploring customer segments...",
+      "Ranking by likelihood to convert...",
+      "Drafting your options...",
+    ]);
+    try {
+      const data = await apiFetch("/campaigns/suggest-icp", {
+        method: "POST",
+        body: JSON.stringify({ product_description: product }),
+      });
+      this.showOptionsReview(data.options || []);
+      this.goToStep(3);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      this.setStep2Loading(false);
+    }
+  },
+
+  showSingleReview(icp) {
+    $("#wizReviewSingle").removeAttribute("hidden");
+    $("#wizReviewOptions").setAttribute("hidden", "");
+    $("#generatedIcp").value = icp || "";
+  },
+
+  showOptionsReview(options) {
+    this.wizard.options = options;
+    this.wizard.selectedOption = null;
+    $("#wizReviewSingle").setAttribute("hidden", "");
+    $("#wizReviewOptions").removeAttribute("hidden");
+    $("#icpOptionEditWrap").setAttribute("hidden", "");
+    $("#selectedIcp").value = "";
+
+    const container = $("#icpOptionCards");
+    if (!container) return;
+    if (!options.length) {
+      container.innerHTML = '<p class="wizard-sub">No suggestions returned. Go back and try again.</p>';
+      return;
+    }
+    container.innerHTML = options
+      .map(
+        (option, index) => `
+          <button type="button" class="icp-suggestion-card" data-option="${index}">
+            <span class="icp-option-label">Option ${index + 1}</span>
+            <strong>${escapeHtml(option.title || "")}</strong>
+            <span class="icp-option-desc">${escapeHtml(option.icp_description || "")}</span>
+            ${option.best_for ? `<span class="icp-option-bestfor">Best for: ${escapeHtml(option.best_for)}</span>` : ""}
+          </button>
+        `,
+      )
+      .join("");
+    container.querySelectorAll("[data-option]").forEach((card) => {
+      card.addEventListener("click", () => this.selectOption(Number(card.dataset.option)));
+    });
+  },
+
+  selectOption(index) {
+    this.wizard.selectedOption = index;
+    const option = this.wizard.options[index];
+    $$("#icpOptionCards .icp-suggestion-card").forEach((card) => {
+      card.classList.toggle("is-selected", Number(card.dataset.option) === index);
+    });
+    $("#icpOptionEditWrap").removeAttribute("hidden");
+    $("#selectedIcp").value = option?.icp_description || "";
+    $("#selectedIcp").focus();
+  },
+
+  backToStep2() {
+    this.goToStep(2);
+  },
+
+  wizardIcpValue() {
+    if (this.wizard.path === "ai") return $("#selectedIcp").value.trim();
+    return $("#generatedIcp").value.trim();
+  },
+
+  async createFromWizard() {
+    const name = $("#wizName").value.trim();
+    if (!name) {
+      this.goToStep(1);
+      $("#wizNameError").textContent = "Campaign name is required.";
+      $("#wizName").focus();
+      return;
+    }
+    const icp = this.wizardIcpValue();
+    if (!icp) {
+      showToast("Select or generate an ICP before creating the campaign.");
+      return;
+    }
+
+    const button = $("#wizCreate");
+    if (button) {
+      button.disabled = true;
+      button.innerHTML = '<span class="btn-spinner"></span>Creating';
+    }
+    try {
+      await apiFetch("/campaigns", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          description: $("#wizDesc").value.trim() || null,
+          icp_description: icp,
+        }),
+      });
+      this.closeModal("#campaignModal");
+      await this.load();
+      showToast("Campaign created");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.innerHTML = "Create Campaign →";
+      }
+    }
+  },
+
   showModal(selector) {
     $(selector)?.removeAttribute("hidden");
   },
 
   closeModal(selector) {
+    if (selector === "#campaignModal") this.stopCycling();
     $(selector)?.setAttribute("hidden", "");
   },
 
@@ -510,6 +935,32 @@ const Campaigns = {
         event.preventDefault();
         this.save();
       });
+
+      // Wizard wiring
+      $("#btnCancelWizard")?.addEventListener("click", () => this.closeModal("#campaignModal"));
+      $("#wizName")?.addEventListener("input", () => this.updateNext1());
+      $$("#icpOptionGrid .icp-option-card").forEach((card) => {
+        card.addEventListener("click", () => this.selectPath(card.dataset.path));
+      });
+      $("#wizNext1")?.addEventListener("click", () => this.enterStep2());
+      $("#wizBack2")?.addEventListener("click", () => this.goToStep(1));
+      $("#wizGenerate")?.addEventListener("click", () => this.runStep2());
+      $("#wizBack3")?.addEventListener("click", () => this.backToStep2());
+      $("#wizCreate")?.addEventListener("click", () => this.createFromWizard());
+      $("#domainInput")?.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === ",") {
+          event.preventDefault();
+          this.addDomain(event.target.value);
+          event.target.value = "";
+        }
+      });
+      $("#domainInput")?.addEventListener("blur", (event) => {
+        if (event.target.value.trim()) {
+          this.addDomain(event.target.value);
+          event.target.value = "";
+        }
+      });
+
       $("#btnCancelDeleteCampaign")?.addEventListener("click", () =>
         this.closeModal("#deleteCampaignModal"),
       );
@@ -559,18 +1010,12 @@ function safeExternalUrl(value) {
 }
 
 const CSV_FIELD_OPTIONS = [
-  ["company_name", "Company Name"],
-  ["company_domain", "Company Domain"],
-  ["company_size", "Company Size"],
-  ["industry", "Industry"],
-  ["country", "Country"],
-  ["contact_name", "Contact Name"],
-  ["contact_title", "Contact Title"],
-  ["contact_email", "Contact Email"],
-  ["contact_linkedin", "Contact LinkedIn"],
-  ["notes", "Notes"],
+  ["company_domain", "Domain"],
+  ["campaign", "Campaign"],
   ["skip", "Skip this column"],
 ];
+
+const CSV_TEMPLATE = "domain,campaign\nstripe.com,SaaS Founders Q3\nnotion.so,\nlinear.app,SaaS Founders Q3\n";
 
 const Leads = {
   items: [],
@@ -585,10 +1030,25 @@ const Leads = {
     signal_strength: "",
   },
   selectedLead: null,
+  selectedProfile: null,
+  selectedAgentRuns: [],
   editing: null,
   pendingDeleteId: null,
   initialized: false,
   loaded: false,
+  profiles: {},
+  personas: {},
+  agentRuns: {},
+  researching: {},
+  personaBuilding: {},
+  progressMessages: [
+    "Checking Apollo.io for company data...",
+    "Finding decision maker contacts...",
+    "Searching recent news and hiring signals...",
+    "Running AI analysis...",
+    "Building enriched profile...",
+    "Saving to pipeline...",
+  ],
   csv: {
     headers: [],
     rows: [],
@@ -632,7 +1092,7 @@ const Leads = {
 
   populateCampaignSelects() {
     this.populateCampaignSelect("#leadCampaignFilter", "All Campaigns", this.filters.campaign_id);
-    this.populateCampaignSelect("#leadCampaignId", "Not assigned", $("#leadCampaignId")?.value || "");
+    this.populateCampaignSelect("#leadCampaign", "No campaign", $("#leadCampaign")?.value || "");
   },
 
   populateCampaignSelect(selector, placeholder, selectedValue) {
@@ -695,57 +1155,322 @@ const Leads = {
         const lead = this.items.find((item) => item.id === button.dataset.id);
         if (!lead) return;
         if (button.dataset.leadAction === "view") this.openPanel(lead);
-        if (button.dataset.leadAction === "edit") this.openEditModal(lead);
+        if (button.dataset.leadAction === "research") this.researchLead(lead);
         if (button.dataset.leadAction === "delete") this.deleteLead(lead.id);
+      });
+    });
+    body.querySelectorAll("tr.is-viewable").forEach((row) => {
+      row.addEventListener("click", (event) => {
+        if (event.target.closest("button, a")) return;
+        const lead = this.items.find((item) => item.id === row.dataset.leadId);
+        if (lead) this.openPanel(lead);
       });
     });
   },
 
+  isQueued(status) {
+    return !status || status === "new" || status === "queued";
+  },
+
   rowTemplate(lead) {
-    const profileDots = [
-      lead.has_profile ? '<span class="lead-dot teal" title="Enriched"></span>' : "",
-      lead.has_persona ? '<span class="lead-dot amber" title="Persona built"></span>' : "",
-    ].join("");
-    const contact = lead.contact_name
-      ? `<strong>${escapeHtml(lead.contact_name)}</strong><small>${escapeHtml(lead.contact_title || "")}</small>`
-      : '<em class="lead-muted-empty">No contact</em>';
+    const domain = lead.company_domain || lead.company_name || "Unknown";
+    const isResearching = Boolean(this.researching[lead.id]) || lead.status === "researching";
+    const status = isResearching ? "researching" : lead.status;
+    const strongFit =
+      Number(lead.persona_overall_fit || 0) >= 8
+        ? '<span class="strong-fit-badge">Strong Fit</span>'
+        : "";
+    const contactLine = lead.contact_name
+      ? `<small class="lead-contact-line">${escapeHtml(lead.contact_name)}${
+          lead.contact_title ? ` <span>${escapeHtml(lead.contact_title)}</span>` : ""
+        }${strongFit}</small>`
+      : "";
+    let companyCell;
+    if (lead.has_profile) {
+      companyCell = `
+        <span class="lead-company-main">
+          <strong>${escapeHtml(lead.company_name || domain)}</strong>
+          <span class="lead-dot teal" title="Enriched"></span>
+        </span>
+        <small>${escapeHtml(lead.company_domain || "")}</small>
+        ${contactLine}`;
+    } else {
+      companyCell = `
+        <strong>${escapeHtml(domain)}</strong>
+        <span class="lead-not-researched">Not researched</span>`;
+    }
+
     const campaign = lead.campaign_name
       ? `<span class="lead-campaign-name">${escapeHtml(lead.campaign_name)}</span>`
       : '<span class="lead-empty-dash">&mdash;</span>';
 
+    const progress = this.researching[lead.id];
+    const isViewable = !isResearching && !this.isQueued(lead.status);
+    const actionButton = isResearching
+      ? `<button class="btn-outline btn-research" type="button" disabled><span class="btn-spinner"></span>Researching...</button>`
+      : this.isQueued(lead.status)
+      ? `<button class="btn-outline btn-research" type="button" data-lead-action="research" data-id="${escapeHtml(lead.id)}">Research &rarr;</button>`
+      : `<button class="btn-outline btn-view" type="button" data-lead-action="view" data-id="${escapeHtml(lead.id)}" aria-label="View ${escapeHtml(domain)}">${iconSvg("eye")}View</button>`;
+
     return `
-      <tr>
+      <tr data-lead-id="${escapeHtml(lead.id)}"${isViewable ? ' class="is-viewable"' : ""}>
         <td>
           <div class="lead-company-cell">
-            <div>
-              <strong>${escapeHtml(lead.company_name)}</strong>
-              <small>${escapeHtml(lead.company_domain || "No domain")}</small>
-            </div>
-            <span class="lead-dot-row">${profileDots}</span>
+            <div>${companyCell}</div>
           </div>
         </td>
-        <td>${contact}</td>
         <td>${campaign}</td>
-        <td>${this.statusPill(lead.status)}</td>
-        <td>${this.signalPill(lead)}</td>
+        <td>${this.statusPill(status)}</td>
         <td><time datetime="${escapeHtml(lead.created_at)}">${escapeHtml(this.timeAgo(lead.created_at))}</time></td>
         <td>
           <div class="campaign-actions lead-actions">
-            <button class="icon-button" type="button" data-lead-action="view" data-id="${escapeHtml(lead.id)}" aria-label="View ${escapeHtml(lead.company_name)}">${iconSvg("eye")}</button>
-            <button class="icon-button" type="button" data-lead-action="edit" data-id="${escapeHtml(lead.id)}" aria-label="Edit ${escapeHtml(lead.company_name)}">${iconSvg("edit")}</button>
-            <button class="icon-button delete" type="button" data-lead-action="delete" data-id="${escapeHtml(lead.id)}" aria-label="Delete ${escapeHtml(lead.company_name)}">${iconSvg("delete")}</button>
+            ${actionButton}
+            <button class="icon-button delete" type="button" data-lead-action="delete" data-id="${escapeHtml(lead.id)}" aria-label="Delete ${escapeHtml(domain)}">${iconSvg("delete")}</button>
           </div>
         </td>
       </tr>
+      ${
+        isResearching
+          ? `<tr class="lead-progress-row"><td colspan="5"><div class="lead-research-progress" data-research-progress="${escapeHtml(lead.id)}">${escapeHtml(progress?.message || this.progressMessages[0])}</div></td></tr>`
+          : ""
+      }
     `;
+  },
+
+  updateLeadInList(updatedLead) {
+    const index = this.items.findIndex((item) => item.id === updatedLead.id);
+    if (index >= 0) {
+      this.items[index] = { ...this.items[index], ...updatedLead };
+    }
+  },
+
+  startResearchProgress(leadId) {
+    this.stopResearchProgress(leadId);
+    this.researching[leadId] = {
+      index: 0,
+      message: this.progressMessages[0],
+      timer: null,
+    };
+    this.researching[leadId].timer = window.setInterval(() => {
+      const state = this.researching[leadId];
+      if (!state) return;
+      state.index = (state.index + 1) % this.progressMessages.length;
+      state.message = this.progressMessages[state.index];
+      const progress = document.querySelector(`[data-research-progress="${leadId}"]`);
+      if (progress) progress.textContent = state.message;
+    }, 2000);
+  },
+
+  stopResearchProgress(leadId) {
+    const state = this.researching[leadId];
+    if (state?.timer) window.clearInterval(state.timer);
+    delete this.researching[leadId];
+  },
+
+  hydratePersonaFromProfile(leadId, profile) {
+    if (profile?.persona_profile) {
+      this.personas[leadId] = {
+        persona: profile.persona_profile,
+        built_at: profile.persona_profile.built_at || profile.cached_at,
+        contact_name: profile.lead?.contact_name,
+        contact_title: profile.lead?.contact_title,
+      };
+    }
+  },
+
+  async fetchLeadProfile(leadId) {
+    const profile = await apiFetch(`/leads/${leadId}/profile`, { method: "GET" });
+    this.profiles[leadId] = profile;
+    this.hydratePersonaFromProfile(leadId, profile);
+    return profile;
+  },
+
+  async fetchLeadPersona(leadId) {
+    const persona = await apiFetch(`/leads/${leadId}/persona`, { method: "GET" });
+    this.personas[leadId] = persona;
+    return persona;
+  },
+
+  async fetchAgentRuns(leadId) {
+    try {
+      const runs = await apiFetch(`/leads/${leadId}/agent-runs`, { method: "GET" });
+      this.agentRuns[leadId] = runs || [];
+      return this.agentRuns[leadId];
+    } catch {
+      this.agentRuns[leadId] = [];
+      return [];
+    }
+  },
+
+  personaProgressMessages(contactName) {
+    const name = contactName || "this buyer";
+    return [
+      `Searching for ${name} online...`,
+      "Analyzing communication style...",
+      "Identifying pain points and priorities...",
+      "Scoring persona fit...",
+    ];
+  },
+
+  startPersonaProgress(leadId, contactName) {
+    this.stopPersonaProgress(leadId);
+    const messages = this.personaProgressMessages(contactName);
+    this.personaBuilding[leadId] = {
+      index: 0,
+      message: messages[0],
+      messages,
+      timer: null,
+    };
+    this.personaBuilding[leadId].timer = window.setInterval(() => {
+      const state = this.personaBuilding[leadId];
+      if (!state) return;
+      state.index = (state.index + 1) % state.messages.length;
+      state.message = state.messages[state.index];
+      const progress = document.querySelector(`[data-persona-progress="${leadId}"]`);
+      if (progress) progress.textContent = state.message;
+    }, 2000);
+  },
+
+  stopPersonaProgress(leadId) {
+    const state = this.personaBuilding[leadId];
+    if (state?.timer) window.clearInterval(state.timer);
+    delete this.personaBuilding[leadId];
+  },
+
+  personaFitScore(persona) {
+    const value = persona?.persona_score?.overall_fit;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  },
+
+  async buildPersona(lead, options = {}) {
+    if (this.personaBuilding[lead.id]) return;
+    const force = Boolean(options.force);
+    const contactName = lead.contact_name || this.selectedLead?.contact_name || "this buyer";
+    if (!lead.has_profile && !this.selectedProfile) {
+      showToast("Research this lead first before building a persona", null, { error: true });
+      return;
+    }
+
+    try {
+      if (!force) {
+        try {
+          const existing = await this.fetchLeadPersona(lead.id);
+          if (this.selectedProfile) this.selectedProfile.persona_profile = existing.persona;
+          const fitScore = this.personaFitScore(existing.persona);
+          const updatedLead = { ...lead, has_persona: true, persona_overall_fit: fitScore };
+          this.updateLeadInList(updatedLead);
+          if (this.selectedLead?.id === lead.id) this.selectedLead = { ...this.selectedLead, ...updatedLead };
+          this.render();
+          this.renderPanel();
+          return;
+        } catch (error) {
+          if (!String(error.message || "").toLowerCase().includes("persona not found")) {
+            throw error;
+          }
+        }
+      } else {
+        await apiFetch(`/leads/${lead.id}/persona/cache`, { method: "DELETE" });
+      }
+
+      this.startPersonaProgress(lead.id, contactName);
+      this.renderPanel();
+      const result = await apiFetch(`/leads/${lead.id}/persona`, { method: "POST" });
+      this.personas[lead.id] = {
+        persona: result.persona,
+        built_at: result.persona?.built_at,
+        contact_name: lead.contact_name,
+        contact_title: lead.contact_title,
+      };
+      if (this.selectedProfile) this.selectedProfile.persona_profile = result.persona;
+      const fitScore = this.personaFitScore(result.persona);
+      const updatedLead = {
+        ...lead,
+        has_persona: true,
+        persona_overall_fit: fitScore,
+        status: "ready",
+      };
+      this.updateLeadInList(updatedLead);
+      if (this.selectedLead?.id === lead.id) this.selectedLead = { ...this.selectedLead, ...updatedLead };
+      await this.fetchAgentRuns(lead.id);
+      this.selectedAgentRuns = this.agentRuns[lead.id] || [];
+      AgentsDashboard.initialized = false;
+      showToast(`\u2713 Persona built for ${contactName}`);
+    } catch (error) {
+      showToast(error.message || "Persona build failed", null, { error: true });
+    } finally {
+      this.stopPersonaProgress(lead.id);
+      this.render();
+      if (this.selectedLead?.id === lead.id) this.renderPanel();
+    }
+  },
+
+  async researchLead(lead) {
+    if (this.researching[lead.id]) return;
+    const originalLead = { ...lead };
+    this.startResearchProgress(lead.id);
+    this.updateLeadInList({ ...lead, status: "researching" });
+    this.render();
+
+    try {
+      const result = await apiFetch(`/leads/${lead.id}/research`, { method: "POST" });
+      let profileResponse = null;
+      try {
+        profileResponse = await this.fetchLeadProfile(lead.id);
+      } catch {
+        const profile = result.profile || {};
+        profileResponse = {
+          raw_enrichment: profile,
+          cached_at: profile.enriched_at || null,
+          lead: {
+            ...originalLead,
+            company_name: profile.company_name || originalLead.company_name,
+            company_size: profile.company_size || originalLead.company_size,
+            industry: profile.industry || originalLead.industry,
+            country: profile.country || originalLead.country,
+            contact_name: profile.primary_contact?.name || originalLead.contact_name,
+            contact_title: profile.primary_contact?.title || originalLead.contact_title,
+            contact_email: profile.primary_contact?.email || originalLead.contact_email,
+            contact_linkedin: profile.primary_contact?.linkedin || originalLead.contact_linkedin,
+            status: "ready",
+            has_profile: true,
+          },
+        };
+        this.profiles[lead.id] = profileResponse;
+      }
+      await this.fetchAgentRuns(lead.id);
+      const updatedLead = { ...profileResponse.lead, has_profile: true, status: "ready" };
+      this.stopResearchProgress(lead.id);
+      this.updateLeadInList(updatedLead);
+      this.render();
+      const responseProfile = result.profile || profileResponse.raw_enrichment || {};
+      const creditsUsed = Number(responseProfile.apollo_credits_used || 0);
+      const prospeoCreditsUsed = Number(responseProfile.prospeo_credits_used || 0);
+      const creditParts = [];
+      if (creditsUsed > 0) creditParts.push(`${creditsUsed} Apollo credit${creditsUsed === 1 ? "" : "s"}`);
+      if (prospeoCreditsUsed > 0) {
+        creditParts.push(`${prospeoCreditsUsed} Prospeo credit${prospeoCreditsUsed === 1 ? "" : "s"}`);
+      }
+      const creditText = creditParts.length ? ` \u00B7 ${creditParts.join(" \u00B7 ")} used` : "";
+      showToast(`\u2713 ${updatedLead.company_name || "Lead"} enriched successfully${creditText}`, {
+        label: "View profile",
+        onClick: () => this.openPanel(updatedLead),
+      });
+    } catch (error) {
+      this.stopResearchProgress(lead.id);
+      this.updateLeadInList({ ...originalLead, status: "new" });
+      this.render();
+      showToast(error.message || "Lead research failed", null, { error: true });
+    }
   },
 
   statusLabel(status) {
     const labels = {
-      new: "New",
+      new: "Queued",
+      queued: "Queued",
       researching: "Researching",
       ready: "Ready",
-      outreach_sent: "Outreach Sent",
+      outreach_sent: "Contacted",
       replied: "Replied",
       meeting_booked: "Meeting Booked",
       lost: "Lost",
@@ -809,7 +1534,6 @@ const Leads = {
     if ($("#leadSearch")) $("#leadSearch").value = "";
     if ($("#leadCampaignFilter")) $("#leadCampaignFilter").value = "";
     if ($("#leadStatusFilter")) $("#leadStatusFilter").value = "";
-    if ($("#leadSignalFilter")) $("#leadSignalFilter").value = "";
     this.load();
   },
 
@@ -829,96 +1553,69 @@ const Leads = {
     this.editing = null;
     this.resetForm();
     this.populateCampaignSelects();
-    $("#leadModalTitle").textContent = "Add Lead";
+    $("#leadModalTitle").textContent = "Add Target Company";
     this.setSaveLoading(false);
     this.showModal("#leadModal");
-    $("#leadCompanyName")?.focus();
-  },
-
-  openEditModal(lead) {
-    this.editing = lead;
-    this.resetForm();
-    this.populateCampaignSelects();
-    $("#leadModalTitle").textContent = "Edit Lead";
-    $("#leadCompanyName").value = lead.company_name || "";
-    $("#leadCompanyDomain").value = lead.company_domain || "";
-    $("#leadCompanySize").value = lead.company_size || "";
-    $("#leadIndustry").value = lead.industry || "";
-    $("#leadCountry").value = lead.country || "";
-    $("#leadCampaignId").value = lead.campaign_id || "";
-    $("#leadSignalType").value = lead.signal_type || "manual";
-    $("#leadSignalStrength").value = lead.signal_strength || "";
-    $("#leadContactName").value = lead.contact_name || "";
-    $("#leadContactTitle").value = lead.contact_title || "";
-    $("#leadContactEmail").value = lead.contact_email || "";
-    $("#leadContactLinkedin").value = lead.contact_linkedin || "";
-    $("#leadNotes").value = lead.notes || "";
-    this.setSignalVisibility();
-    this.setSaveLoading(false);
-    this.showModal("#leadModal");
-    $("#leadCompanyName")?.focus();
+    $("#leadDomain")?.focus();
   },
 
   resetForm() {
-    [
-      "#leadCompanyName",
-      "#leadCompanyDomain",
-      "#leadCompanySize",
-      "#leadIndustry",
-      "#leadCountry",
-      "#leadCampaignId",
-      "#leadSignalStrength",
-      "#leadContactName",
-      "#leadContactTitle",
-      "#leadContactEmail",
-      "#leadContactLinkedin",
-      "#leadNotes",
-    ].forEach((selector) => {
+    ["#leadDomain", "#leadNotes"].forEach((selector) => {
       const field = $(selector);
       if (field) field.value = "";
     });
-    if ($("#leadSignalType")) $("#leadSignalType").value = "manual";
-    if ($("#leadCompanyError")) $("#leadCompanyError").textContent = "";
+    if ($("#leadCampaign")) $("#leadCampaign").value = "";
+    if ($("#leadDomainError")) $("#leadDomainError").textContent = "";
     if ($("#leadCompanyWarning")) $("#leadCompanyWarning").textContent = "";
-    this.setSignalVisibility();
-  },
-
-  setSignalVisibility() {
-    const isManual = ($("#leadSignalType")?.value || "manual") === "manual";
-    const field = $("#leadSignalStrengthField");
-    if (!field) return;
-    if (isManual) {
-      field.setAttribute("hidden", "");
-      if ($("#leadSignalStrength")) $("#leadSignalStrength").value = "";
-    } else {
-      field.removeAttribute("hidden");
+    $("#leadNoteWrap")?.setAttribute("hidden", "");
+    const toggle = $("#leadNoteToggle");
+    if (toggle) {
+      toggle.textContent = "+ Add a note";
+      toggle.removeAttribute("hidden");
     }
   },
 
+  toggleNoteField() {
+    const wrap = $("#leadNoteWrap");
+    const toggle = $("#leadNoteToggle");
+    if (!wrap) return;
+    wrap.removeAttribute("hidden");
+    toggle?.setAttribute("hidden", "");
+    $("#leadNotes")?.focus();
+  },
+
+  normalizeDomainInput(value) {
+    return String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/^www\./, "")
+      .replace(/\/.*$/, "")
+      .replace(/\/+$/, "");
+  },
+
   payload() {
-    const signalType = $("#leadSignalType")?.value || "manual";
-    return {
-      company_name: $("#leadCompanyName").value.trim(),
-      company_domain: blankToNull($("#leadCompanyDomain").value),
-      company_size: blankToNull($("#leadCompanySize").value),
-      industry: blankToNull($("#leadIndustry").value),
-      country: blankToNull($("#leadCountry").value),
-      campaign_id: blankToNull($("#leadCampaignId").value),
-      signal_type: signalType || null,
-      signal_strength: signalType === "manual" ? null : blankToNull($("#leadSignalStrength").value),
-      contact_name: blankToNull($("#leadContactName").value),
-      contact_title: blankToNull($("#leadContactTitle").value),
-      contact_email: blankToNull($("#leadContactEmail").value),
-      contact_linkedin: blankToNull($("#leadContactLinkedin").value),
+    const raw = $("#leadDomain").value.trim();
+    const looksLikeDomain = raw.includes(".") && !raw.includes(" ");
+    const payload = {
+      campaign_id: blankToNull($("#leadCampaign").value),
       notes: blankToNull($("#leadNotes").value),
     };
+    if (looksLikeDomain) {
+      payload.company_domain = this.normalizeDomainInput(raw);
+      payload.company_name = null;
+    } else {
+      payload.company_name = raw;
+      payload.company_domain = null;
+    }
+    return payload;
   },
 
   validate() {
-    const error = $("#leadCompanyError");
+    const error = $("#leadDomainError");
     if (error) error.textContent = "";
-    if (!$("#leadCompanyName").value.trim()) {
-      if (error) error.textContent = "Company name is required.";
+    if (!$("#leadDomain").value.trim()) {
+      if (error) error.textContent = "Enter a company domain or name.";
       return false;
     }
     return true;
@@ -927,24 +1624,22 @@ const Leads = {
   async save() {
     if (!this.validate()) return;
     this.setSaveLoading(true);
-    const isEdit = Boolean(this.editing);
-    const path = isEdit ? `/leads/${this.editing.id}` : "/leads";
-    const method = isEdit ? "PATCH" : "POST";
+    const payload = this.payload();
+    const displayName = payload.company_domain || payload.company_name;
 
     try {
-      const saved = await apiFetch(path, {
-        method,
-        body: JSON.stringify(this.payload()),
+      const saved = await apiFetch("/leads", {
+        method: "POST",
+        body: JSON.stringify(payload),
       });
       this.closeModal("#leadModal");
       await this.load();
-      if (this.selectedLead?.id === saved.id) {
-        this.selectedLead = saved;
-        this.renderPanel();
-      }
-      showToast(isEdit ? "Lead updated" : "Lead created");
+      showToast(`${displayName} added to pipeline`, {
+        label: "Research now",
+        onClick: () => this.researchLead(saved),
+      });
     } catch (error) {
-      showToast(error.message);
+      showToast(error.message, null, { error: true });
     } finally {
       this.setSaveLoading(false);
     }
@@ -954,13 +1649,13 @@ const Leads = {
     const button = $("#btnSaveLead");
     if (!button) return;
     button.disabled = isLoading;
-    button.innerHTML = isLoading ? '<span class="btn-spinner"></span>Saving' : "Save Lead";
+    button.innerHTML = isLoading ? '<span class="btn-spinner"></span>Adding' : "Add to Pipeline \u2192";
   },
 
   async checkCompanyExists() {
     const warning = $("#leadCompanyWarning");
     if (warning) warning.textContent = "";
-    const query = $("#leadCompanyName")?.value.trim();
+    const query = $("#leadDomain")?.value.trim();
     if (!query) return;
 
     try {
@@ -969,9 +1664,9 @@ const Leads = {
         body: JSON.stringify({ query }),
       });
       const existing = data.existing;
-      if (!existing || existing.id === this.editing?.id) return;
+      if (!existing) return;
       if (warning) {
-        warning.textContent = `\u26A0 ${existing.company_name} is already in your pipeline (${this.statusLabel(existing.status)})`;
+        warning.textContent = `\u26A0 ${existing.company_domain || existing.company_name} is already in your pipeline (${this.statusLabel(existing.status)})`;
       }
     } catch (error) {
       showToast(error.message);
@@ -1013,12 +1708,20 @@ const Leads = {
   },
 
   async openPanel(lead) {
+    this.selectedProfile = null;
+    this.selectedAgentRuns = [];
     try {
-      this.selectedLead = await apiFetch(`/leads/${lead.id}`, { method: "GET" });
+      if (lead.has_profile || lead.status === "ready") {
+        this.selectedProfile = await this.fetchLeadProfile(lead.id);
+        this.selectedLead = this.selectedProfile.lead;
+      } else {
+        this.selectedLead = await apiFetch(`/leads/${lead.id}`, { method: "GET" });
+      }
     } catch (error) {
       this.selectedLead = lead;
       showToast(error.message);
     }
+    this.selectedAgentRuns = await this.fetchAgentRuns(lead.id);
     this.renderPanel();
     this.setPanelTab("overview");
 
@@ -1035,11 +1738,21 @@ const Leads = {
   renderPanel() {
     const lead = this.selectedLead;
     if (!lead) return;
-    $("#leadPanelCompany").textContent = lead.company_name || "Lead";
+    const profile = this.selectedProfile?.raw_enrichment || null;
+    $("#leadPanelCompany").textContent = profile?.company_name || lead.company_name || "Lead";
     $("#leadPanelDomain").textContent = lead.company_domain || "No domain";
     $("#leadPanelStatus").innerHTML = this.statusPill(lead.status);
     $("#leadPanelSignal").innerHTML = this.signalPill(lead);
 
+    if (profile) {
+      this.renderEnrichedPanel(lead, profile);
+    } else {
+      this.renderBasicPanel(lead);
+    }
+    this.renderAgentRuns();
+  },
+
+  renderBasicPanel(lead) {
     const email = lead.contact_email
       ? `<a href="mailto:${escapeHtml(lead.contact_email)}">${escapeHtml(lead.contact_email)}</a>`
       : "No email";
@@ -1053,17 +1766,21 @@ const Leads = {
     overview.innerHTML = `
       <section class="panel-section">
         <h3>Company</h3>
-        ${this.panelField("Domain", lead.company_domain || "Not available")}
-        ${this.panelField("Size", lead.company_size || "Not available")}
-        ${this.panelField("Industry", lead.industry || "Not available")}
-        ${this.panelField("Country", lead.country || "Not available")}
+        <div class="panel-field-grid">
+          ${this.panelField("Domain", lead.company_domain || "Not available")}
+          ${this.panelField("Size", lead.company_size || "Not available")}
+          ${this.panelField("Industry", lead.industry || "Not available")}
+          ${this.panelField("Country", lead.country || "Not available")}
+        </div>
       </section>
       <section class="panel-section">
         <h3>Contact</h3>
-        ${this.panelField("Name", lead.contact_name || "No contact")}
-        ${this.panelField("Title", lead.contact_title || "No title")}
-        ${this.panelField("Email", email, true)}
-        ${this.panelField("LinkedIn", linkedin, true)}
+        <div class="panel-field-grid">
+          ${this.panelField("Name", lead.contact_name || "No contact")}
+          ${this.panelField("Title", lead.contact_title || "No title")}
+          ${this.panelField("Email", email, true)}
+          ${this.panelField("LinkedIn", linkedin, true)}
+        </div>
       </section>
       <section class="panel-section">
         <h3>Campaign</h3>
@@ -1083,12 +1800,529 @@ const Leads = {
     overview.querySelectorAll("[data-panel-action]").forEach((button) => {
       button.addEventListener("click", () => {
         if (button.dataset.panelAction === "research") {
-          showToast("Lead Researcher coming in Feature 5");
+          this.researchLead(lead);
+        } else if (button.dataset.panelAction === "persona") {
+          this.buildPersona(lead);
         } else {
           showToast("Coming soon");
         }
       });
     });
+  },
+
+  renderEnrichedPanel(lead, profile) {
+    const overview = $("#leadTabOverview");
+    if (!overview) return;
+
+    const techStack = this.asArray(profile.tech_stack);
+    const painSignals = this.asArray(profile.pain_signals);
+    const buyingTriggers = this.asArray(profile.buying_triggers);
+    const sources = this.formatSources(this.asArray(profile.data_sources));
+    const cachedAt = this.selectedProfile?.cached_at || profile.enriched_at;
+    const enrichedAt = profile.enriched_at || cachedAt;
+    const location = [profile.country || lead.country, profile.city].filter(Boolean).join(" / ");
+    const apolloCredits = Number(profile.apollo_credits_used || 0);
+    const prospeoCredits = Number(profile.prospeo_credits_used || 0);
+    const tavilyCredits = Number(profile.tavily_credits_used || 0);
+    const cacheDays = Number(profile.cache_ttl_days || 30);
+    const personaState = this.personas[lead.id] || (this.selectedProfile?.persona_profile
+      ? {
+          persona: this.selectedProfile.persona_profile,
+          built_at: this.selectedProfile.persona_profile.built_at || this.selectedProfile.cached_at,
+          contact_name: lead.contact_name,
+          contact_title: lead.contact_title,
+        }
+      : null);
+    const persona = personaState?.persona || null;
+    const personaProgress = this.personaBuilding[lead.id];
+    const personaButton = persona
+      ? ""
+      : personaProgress
+      ? `<button class="btn-filled" type="button" disabled><span class="btn-spinner"></span>Building Persona...</button>`
+      : `<button class="btn-filled" type="button" data-panel-action="persona">Build Persona &rarr;</button>`;
+
+    overview.innerHTML = `
+      <section class="panel-section profile-company-section">
+        <h3>Company</h3>
+        <strong class="profile-company-title">${escapeHtml(profile.company_name || lead.company_name || "Unknown company")}</strong>
+        ${
+          profile.description
+            ? `<p class="profile-description">${escapeHtml(profile.description)}</p>`
+            : ""
+        }
+        <div class="profile-grid">
+          ${this.profileMetric("Industry", profile.industry || lead.industry)}
+          ${this.profileMetric("Growth Stage", profile.growth_stage)}
+          ${this.profileMetric("Company Size", profile.company_size || lead.company_size)}
+          ${this.profileMetric("Funding Stage", profile.funding_stage)}
+          ${this.profileMetric("Country / City", location)}
+          ${this.profileMetric("Estimated Revenue", profile.estimated_revenue)}
+          ${this.profileMetric("Business Model", profile.business_model)}
+          ${this.profileMetric("Founded Year", profile.founded_year)}
+        </div>
+        ${
+          techStack.length
+            ? `<div class="profile-tech-wrap">
+                <span class="profile-tech-label">Tech Stack</span>
+                <div class="profile-tech-stack">${techStack
+                  .map((item) => `<span>${escapeHtml(item)}</span>`)
+                  .join("")}</div>
+              </div>`
+            : ""
+        }
+      </section>
+
+      ${this.outreachAngleSection(profile.ideal_outreach_angle)}
+      ${this.recentSignalsSection(profile)}
+      ${this.insightSection("Pain Signals", painSignals, "pain")}
+      ${this.insightSection("Buying Triggers", buyingTriggers, "trigger")}
+      ${this.contactSection(profile.primary_contact)}
+      ${this.personaSection(lead, persona)}
+
+      <section class="panel-section">
+        <h3>Data Sources</h3>
+        <p class="profile-source-line">
+          Enriched via: ${escapeHtml(sources || "AI Analysis")}
+        </p>
+        <p class="profile-source-line">
+          Cached for ${escapeHtml(cacheDays)} days \u00B7 ${escapeHtml(apolloCredits)} Apollo credit${apolloCredits === 1 ? "" : "s"} used \u00B7 ${escapeHtml(prospeoCredits)} Prospeo credit${prospeoCredits === 1 ? "" : "s"} used \u00B7 ${escapeHtml(tavilyCredits)} Tavily credit${tavilyCredits === 1 ? "" : "s"} used
+          ${enrichedAt ? ` \u00B7 Enriched ${escapeHtml(this.timeAgo(enrichedAt))}` : ""}
+        </p>
+      </section>
+
+      <div class="lead-panel-actions">
+        ${personaButton}
+        <button class="btn-outline" type="button" data-panel-action="message">Write Message &rarr;</button>
+      </div>
+      ${
+        personaProgress
+          ? `<div class="persona-progress-line" data-persona-progress="${escapeHtml(lead.id)}">${escapeHtml(personaProgress.message)}</div>`
+          : ""
+      }
+    `;
+
+    overview.querySelectorAll("[data-panel-action]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (button.dataset.panelAction === "persona") {
+          this.buildPersona(lead);
+        } else {
+          showToast("Message Writer coming in Feature 7");
+        }
+      });
+    });
+    overview.querySelectorAll("[data-persona-action]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (button.dataset.personaAction === "rebuild") this.buildPersona(lead, { force: true });
+      });
+    });
+  },
+
+  asArray(value) {
+    if (Array.isArray(value)) return value.filter((item) => item !== null && item !== undefined && String(item).trim());
+    if (typeof value === "string" && value.trim()) return [value.trim()];
+    if (value && typeof value === "object") {
+      return Object.values(value).filter((item) => item !== null && item !== undefined && String(item).trim());
+    }
+    return [];
+  },
+
+  profileMetric(label, value, isHtml = false) {
+    const safeValue = value || "&mdash;";
+    return `
+      <div class="profile-metric">
+        <span>${isHtml ? label : escapeHtml(label)}</span>
+        <strong>${isHtml ? safeValue : escapeHtml(safeValue)}</strong>
+      </div>
+    `;
+  },
+
+  insightSection(title, items, tone) {
+    if (!items.length) return "";
+    return `
+      <section class="panel-section">
+        <h3>${escapeHtml(title)}</h3>
+        <div class="insight-list">
+          ${items
+            .map((item) => `<div class="insight-item ${escapeHtml(tone)}">${escapeHtml(item)}</div>`)
+            .join("")}
+        </div>
+      </section>
+    `;
+  },
+
+  outreachAngleSection(angle) {
+    if (!angle) return "";
+    return `
+      <section class="panel-section plain">
+        <div class="outreach-angle-card">
+          <span>Best Outreach Angle</span>
+          <p>${escapeHtml(angle)}</p>
+        </div>
+      </section>
+    `;
+  },
+
+  recentSignalsSection(profile) {
+    const summary = profile.recent_signal_summary;
+    const hiring = this.asArray(profile.hiring_signals).filter((item) => String(item).toLowerCase() !== "unknown");
+    const financial = this.asArray(profile.financial_signals).filter((item) => String(item).toLowerCase() !== "unknown");
+    const products = this.asArray(profile.product_launches).filter((item) => String(item).toLowerCase() !== "unknown");
+    const leadership = this.asArray(profile.leadership_changes).filter((item) => String(item).toLowerCase() !== "unknown");
+    const events = Array.isArray(profile.recent_news) ? profile.recent_news.slice(0, 4) : [];
+    if (!summary && !hiring.length && !financial.length && !products.length && !leadership.length && !events.length) {
+      return "";
+    }
+
+    const sourceRows = events
+      .map((event) => {
+        const href = safeExternalUrl(event.url);
+        const title = event.title || event.summary || "Recent signal";
+        return `
+          <article class="recent-source-item">
+            ${
+              href
+                ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(title)} ${iconSvg("external")}</a>`
+                : `<strong>${escapeHtml(title)}</strong>`
+            }
+            ${event.summary ? `<p>${escapeHtml(event.summary)}</p>` : ""}
+          </article>
+        `;
+      })
+      .join("");
+
+    return `
+      <section class="panel-section">
+        <h3>Recent Signals</h3>
+        <div class="recent-signals-card">
+          ${summary ? `<p class="recent-signal-summary">${escapeHtml(summary)}</p>` : ""}
+          <div class="recent-signal-grid">
+            ${this.signalMiniList("Hiring", hiring)}
+            ${this.signalMiniList("Financial", financial)}
+            ${this.signalMiniList("Product", products)}
+            ${this.signalMiniList("Leadership", leadership)}
+          </div>
+          ${sourceRows ? `<div class="recent-source-list">${sourceRows}</div>` : ""}
+        </div>
+      </section>
+    `;
+  },
+
+  signalMiniList(label, items) {
+    if (!items.length) return "";
+    return `
+      <div class="recent-signal-mini">
+        <span>${escapeHtml(label)}</span>
+        ${items.slice(0, 2).map((item) => `<p>${escapeHtml(item)}</p>`).join("")}
+      </div>
+    `;
+  },
+
+  contactSection(contact) {
+    if (!contact) {
+      return `
+        <section class="panel-section">
+          <h3>Contact</h3>
+          <div class="contact-empty">
+            <strong>No verified contact found</strong>
+            <span>Apollo and Prospeo did not return a usable decision maker for this domain.</span>
+          </div>
+        </section>
+      `;
+    }
+
+    const linkedinUrl = safeExternalUrl(contact.linkedin || contact.linkedin_url);
+    return `
+      <section class="panel-section">
+        <h3>Contact</h3>
+        <div class="contact-card">
+          <strong>${escapeHtml(contact.name || "Unnamed contact")}</strong>
+          <span>${escapeHtml(contact.title || "No title available")}</span>
+          ${
+            contact.email
+              ? `<a href="mailto:${escapeHtml(contact.email)}">${escapeHtml(contact.email)}</a>`
+              : '<em>No verified email</em>'
+          }
+          ${
+            linkedinUrl
+              ? `<a href="${escapeHtml(linkedinUrl)}" target="_blank" rel="noopener">${iconSvg("external")} View Profile</a>`
+              : ""
+          }
+          <div class="contact-pill-row">
+            ${contact.source ? `<span>${escapeHtml(this.formatContactSource(contact.source))}</span>` : ""}
+            ${contact.email_status ? `<span>${escapeHtml(contact.email_status)}</span>` : ""}
+            ${contact.verification_method ? `<span>${escapeHtml(contact.verification_method)}</span>` : ""}
+            ${contact.email_mx_provider ? `<span>${escapeHtml(contact.email_mx_provider)}</span>` : ""}
+            ${contact.seniority ? `<span>${escapeHtml(contact.seniority)}</span>` : ""}
+            ${contact.department ? `<span>${escapeHtml(contact.department)}</span>` : ""}
+          </div>
+        </div>
+      </section>
+    `;
+  },
+
+  personaSection(lead, persona) {
+    if (!persona) return "";
+
+    const style = persona.communication_style || {};
+    const score = persona.persona_score || {};
+    const channel = this.personaDisplayValue(persona.recommended_channel);
+    const isBuilding = Boolean(this.personaBuilding[lead.id]);
+
+    return `
+      <section class="panel-section persona-section">
+        <div class="persona-heading">
+          <span>Buyer Persona</span>
+          <strong>${escapeHtml(lead.contact_name || "Buyer")} &middot; ${escapeHtml(lead.contact_title || "Decision maker")}</strong>
+        </div>
+
+        ${
+          persona.persona_summary
+            ? `<div class="persona-summary-card">${escapeHtml(persona.persona_summary)}</div>`
+            : ""
+        }
+
+        <div class="persona-score-row">
+          ${this.personaScoreItem("Decision Authority", score.decision_authority)}
+          ${this.personaScoreItem("Pain Intensity", score.pain_intensity)}
+          ${this.personaScoreItem("Budget", score.budget_likelihood)}
+          ${this.personaScoreItem("Response", score.response_likelihood)}
+          ${this.personaScoreItem("Overall Fit", score.overall_fit)}
+        </div>
+
+        <div class="persona-card">
+          <div class="persona-comm-grid">
+            ${this.personaMiniField("Tone", style.tone)}
+            ${this.personaMiniField("Preferred Format", style.preferred_format)}
+            ${this.personaMiniField("Message Length", style.message_length)}
+            ${this.personaMiniField("Best Send Time", persona.ideal_send_time)}
+          </div>
+          ${style.best_approach ? `<p class="persona-best-approach">${escapeHtml(style.best_approach)}</p>` : ""}
+        </div>
+
+        ${channel ? `<div class="persona-channel-badge">Recommended: ${escapeHtml(channel)}</div>` : ""}
+
+        ${this.personaListSection("Their Priorities", persona.priorities, "teal")}
+        ${this.personaListSection("Pain Points", persona.pain_points, "coral")}
+        ${this.personaListSection("Likely Objections", persona.likely_objections, "amber")}
+
+        ${
+          this.asArray(persona.email_dos).length || this.asArray(persona.email_donts).length
+            ? `<div class="persona-email-grid">
+                <div class="persona-email-card do">
+                  <h4>&#10003; Do</h4>
+                  ${this.personaEmailItems(persona.email_dos, "do")}
+                </div>
+                <div class="persona-email-card dont">
+                  <h4>&times; Don't</h4>
+                  ${this.personaEmailItems(persona.email_donts, "dont")}
+                </div>
+              </div>`
+            : ""
+        }
+
+        ${
+          persona.outreach_angle
+            ? `<div class="persona-outreach-box">
+                <span>Recommended Outreach Angle</span>
+                <p>${escapeHtml(persona.outreach_angle)}</p>
+              </div>`
+            : ""
+        }
+
+        ${
+          persona.best_subject_line_style
+            ? `<div class="persona-subject-style">
+                <span>Subject Line Style</span>
+                <p>${escapeHtml(persona.best_subject_line_style)}</p>
+              </div>`
+            : ""
+        }
+
+        ${persona.confidence_note ? `<p class="persona-confidence">${escapeHtml(persona.confidence_note)}</p>` : ""}
+        <button class="btn-outline persona-rebuild-btn" type="button" data-persona-action="rebuild" ${isBuilding ? "disabled" : ""}>
+          ${isBuilding ? '<span class="btn-spinner"></span>Rebuilding Persona...' : '&#8635; Rebuild Persona'}
+        </button>
+      </section>
+    `;
+  },
+
+  personaDisplayValue(value) {
+    if (!value) return "";
+    return String(value)
+      .split(/[\s_-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  },
+
+  personaScoreTone(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "muted";
+    if (number <= 4) return "coral";
+    if (number <= 7) return "amber";
+    return "teal";
+  },
+
+  personaScoreItem(label, value) {
+    const number = Number(value);
+    const display = Number.isFinite(number) ? Math.round(number) : "-";
+    return `
+      <div class="persona-score ${this.personaScoreTone(value)}">
+        <span>${escapeHtml(label)}</span>
+        <strong>${escapeHtml(display)}</strong>
+      </div>
+    `;
+  },
+
+  personaMiniField(label, value) {
+    return `
+      <div class="persona-mini-field">
+        <span>${escapeHtml(label)}</span>
+        <strong>${escapeHtml(this.personaDisplayValue(value) || "Unknown")}</strong>
+      </div>
+    `;
+  },
+
+  personaListSection(label, items, tone) {
+    const list = this.asArray(items);
+    if (!list.length) return "";
+    return `
+      <div class="persona-list-wrap">
+        <h4>${escapeHtml(label)}</h4>
+        <div class="persona-list">
+          ${list
+            .slice(0, 4)
+            .map(
+              (item, index) => `
+                <div class="persona-list-item ${escapeHtml(tone)}">
+                  <span>${escapeHtml(index + 1)}</span>
+                  <p>${escapeHtml(item)}</p>
+                </div>
+              `,
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+  },
+
+  personaEmailItems(items, tone) {
+    const list = this.asArray(items);
+    if (!list.length) return '<p class="persona-email-empty">No guidance available</p>';
+    const symbol = tone === "do" ? "&#10003;" : "&times;";
+    return list
+      .slice(0, 4)
+      .map(
+        (item) => `
+          <p class="persona-email-item ${escapeHtml(tone)}">
+            <span>${symbol}</span>
+            ${escapeHtml(item)}
+          </p>
+        `,
+      )
+      .join("");
+  },
+
+  formatSources(sources) {
+    const labels = {
+      apollo: "Apollo.io",
+      prospeo: "Prospeo",
+      clearbit: "Clearbit",
+      tavily: "Tavily",
+      ai: "AI Analysis",
+      ai_only: "AI Only",
+    };
+    return sources.map((source) => labels[String(source).toLowerCase()] || source).join(" \u00B7 ");
+  },
+
+  formatContactSource(source) {
+    const labels = {
+      apollo: "Apollo.io",
+      prospeo: "Prospeo",
+      public_web: "Public Web",
+    };
+    return labels[String(source).toLowerCase()] || source;
+  },
+
+  formatTimestamp(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value || "";
+    return date.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  },
+
+  renderAgentRuns() {
+    const panel = $("#leadTabAgentRuns");
+    if (!panel) return;
+    const runs = this.selectedAgentRuns || [];
+    if (!runs.length) {
+      panel.innerHTML = '<div class="panel-empty">No agent runs yet</div>';
+      return;
+    }
+
+    panel.innerHTML = `
+      <div class="agent-run-list">
+        ${runs
+          .map((run) => {
+            const duration = run.duration_ms === null || run.duration_ms === undefined
+              ? "&mdash;"
+              : `${(Number(run.duration_ms) / 1000).toFixed(1)}s`;
+            const tokens = run.tokens_used === null || run.tokens_used === undefined
+              ? "&mdash;"
+              : `~${escapeHtml(run.tokens_used)} tokens`;
+            const output = run.output || {};
+            const credits = Number(output.apollo_credits_used || 0);
+            const prospeoCredits = Number(output.prospeo_credits_used || 0);
+            const tavilyCredits = Number(output.tavily_credits_used || 0);
+            const isPersonaRun = run.agent_name === "persona_builder";
+            const metaBadges = isPersonaRun
+              ? `
+                  ${output.cache_hit ? '<span class="agent-meta-badge cache">Cache Hit &#9889;</span>' : ""}
+                  ${
+                    output.overall_fit_score
+                      ? `<span class="agent-meta-badge">Fit ${escapeHtml(output.overall_fit_score)}/10</span>`
+                      : ""
+                  }
+                  ${
+                    output.recommended_channel
+                      ? `<span class="agent-meta-badge">${escapeHtml(this.personaDisplayValue(output.recommended_channel))}</span>`
+                      : ""
+                  }
+                  ${
+                    output.tavily_result_count
+                      ? `<span class="agent-meta-badge">${escapeHtml(output.tavily_result_count)} person results</span>`
+                      : ""
+                  }
+                `
+              : `
+                  ${output.cache_hit ? '<span class="agent-meta-badge cache">Cache Hit &#9889;</span>' : ""}
+                  <span class="agent-meta-badge">${escapeHtml(credits)} Apollo credit${credits === 1 ? "" : "s"} used</span>
+                  <span class="agent-meta-badge">${escapeHtml(prospeoCredits)} Prospeo credit${prospeoCredits === 1 ? "" : "s"} used</span>
+                  <span class="agent-meta-badge">${escapeHtml(tavilyCredits)} Tavily credit${tavilyCredits === 1 ? "" : "s"} used</span>
+                  ${output.recent_events_found ? `<span class="agent-meta-badge">${escapeHtml(output.recent_events_found)} recent events</span>` : ""}
+                `;
+            return `
+              <article class="agent-run-card">
+                <div>
+                  <span class="agent-name-pill">${escapeHtml(run.agent_name)}</span>
+                  <span class="agent-run-status ${escapeHtml(run.status)}">${escapeHtml(this.statusLabel(run.status))}</span>
+                </div>
+                <p>${duration} &middot; ${tokens} &middot; ${escapeHtml(this.timeAgo(run.created_at))}</p>
+                <div class="agent-run-meta">
+                  ${metaBadges}
+                </div>
+                ${run.error ? `<strong>${escapeHtml(run.error)}</strong>` : ""}
+              </article>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
   },
 
   panelField(label, value, isHtml = false) {
@@ -1124,6 +2358,8 @@ const Leads = {
       if (!overlay?.classList.contains("is-visible")) overlay?.setAttribute("hidden", "");
     }, 250);
     this.selectedLead = null;
+    this.selectedProfile = null;
+    this.selectedAgentRuns = [];
   },
 
   showModal(selector) {
@@ -1195,16 +2431,8 @@ const Leads = {
 
   detectCSVField(header) {
     const value = header.toLowerCase().trim();
-    if (["company", "company name", "account", "account name", "name"].includes(value)) return "company_name";
     if (value.includes("domain") || value.includes("website") || value.includes("url")) return "company_domain";
-    if (value.includes("size") || value.includes("employees")) return "company_size";
-    if (value.includes("industry")) return "industry";
-    if (value.includes("country") || value.includes("location")) return "country";
-    if (value.includes("linkedin")) return "contact_linkedin";
-    if (value.includes("email")) return "contact_email";
-    if (value.includes("title") || value.includes("role")) return "contact_title";
-    if (value.includes("contact") || value.includes("person")) return "contact_name";
-    if (value.includes("note")) return "notes";
+    if (value.includes("campaign")) return "campaign";
     return "skip";
   },
 
@@ -1271,23 +2499,44 @@ const Leads = {
     const button = $("#btnImportCsvNow");
     if (!button) return;
     button.disabled = count === 0;
-    button.textContent = `Import ${count} ${count === 1 ? "lead" : "leads"}`;
+    button.textContent = `Import ${count} ${count === 1 ? "company" : "companies"}`;
+  },
+
+  downloadTemplate() {
+    const blob = new Blob([CSV_TEMPLATE], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "proscout-leads-template.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  campaignIdByName(name) {
+    if (!name) return null;
+    const target = String(name).trim().toLowerCase();
+    const match = this.campaigns.find((campaign) => campaign.name.toLowerCase() === target);
+    return match ? match.id : null;
   },
 
   mappedCSVLeads() {
-    const validSizes = new Set(["1-10", "11-50", "51-200", "201-500", "500+"]);
     return this.csv.rows
       .map((row) => {
-        const lead = {};
+        let domain = null;
+        let campaignName = null;
         Object.entries(this.csv.mappings).forEach(([index, field]) => {
-          if (!field || field === "skip") return;
           const value = blankToNull(row[Number(index)]);
-          if (value) lead[field] = value;
+          if (!value) return;
+          if (field === "company_domain") domain = this.normalizeDomainInput(value);
+          if (field === "campaign") campaignName = value;
         });
-        if (lead.company_size && !validSizes.has(lead.company_size)) {
-          lead.company_size = null;
-        }
-        return lead.company_name ? lead : null;
+        if (!domain) return null;
+        const lead = { company_domain: domain };
+        const campaignId = this.campaignIdByName(campaignName);
+        if (campaignId) lead.campaign_id = campaignId;
+        return lead;
       })
       .filter(Boolean);
   },
@@ -1295,7 +2544,7 @@ const Leads = {
   async importCSV() {
     const leads = this.mappedCSVLeads();
     if (!leads.length) {
-      showToast("Map a Company Name column before importing");
+      showToast("Map a Domain column before importing");
       return;
     }
 
@@ -1320,7 +2569,7 @@ const Leads = {
         resultBox.removeAttribute("hidden");
       }
       await this.load();
-      showToast("CSV import complete");
+      showToast(`${result.imported} ${result.imported === 1 ? "company" : "companies"} added to pipeline`);
     } catch (error) {
       showToast(error.message);
       const resultBox = $("#csvResult");
@@ -1360,9 +2609,6 @@ const Leads = {
       $("#leadStatusFilter")?.addEventListener("change", (event) =>
         this.setFilter("status", event.target.value),
       );
-      $("#leadSignalFilter")?.addEventListener("change", (event) =>
-        this.setFilter("signal_strength", event.target.value),
-      );
       $("#leadClearFilters")?.addEventListener("click", () => this.clearFilters());
       $("#leadPrevPage")?.addEventListener("click", () => this.prevPage());
       $("#leadNextPage")?.addEventListener("click", () => this.nextPage());
@@ -1372,8 +2618,9 @@ const Leads = {
         event.preventDefault();
         this.save();
       });
-      $("#leadSignalType")?.addEventListener("change", () => this.setSignalVisibility());
-      $("#leadCompanyName")?.addEventListener("blur", () => this.checkCompanyExists());
+      $("#leadNoteToggle")?.addEventListener("click", () => this.toggleNoteField());
+      $("#btnDownloadTemplate")?.addEventListener("click", () => this.downloadTemplate());
+      $("#leadDomain")?.addEventListener("blur", () => this.checkCompanyExists());
       $("#leadPanelOverlay")?.addEventListener("click", () => this.closePanel());
       $("#btnCloseLeadPanel")?.addEventListener("click", () => this.closePanel());
       $$(".lead-tab").forEach((tab) => {

@@ -3,3 +3,6 @@ asyncpg
 psycopg2-binary
 alembic
 python-dotenv
+httpx
+redis[asyncio]
+celery

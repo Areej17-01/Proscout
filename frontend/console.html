@@ -207,19 +207,13 @@
               </select>
               <select id="leadStatusFilter" aria-label="Filter by status">
                 <option value="">All Statuses</option>
-                <option value="new">New</option>
+                <option value="new">Queued</option>
                 <option value="researching">Researching</option>
                 <option value="ready">Ready</option>
-                <option value="outreach_sent">Outreach Sent</option>
+                <option value="outreach_sent">Contacted</option>
                 <option value="replied">Replied</option>
                 <option value="meeting_booked">Meeting Booked</option>
                 <option value="lost">Lost</option>
-              </select>
-              <select id="leadSignalFilter" aria-label="Filter by signal strength">
-                <option value="">All Signals</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
               </select>
               <button class="lead-clear-filters" id="leadClearFilters" type="button" hidden>Clear</button>
             </div>
@@ -231,10 +225,8 @@
                 <thead>
                   <tr>
                     <th>Company</th>
-                    <th>Contact</th>
                     <th>Campaign</th>
                     <th>Status</th>
-                    <th>Signal</th>
                     <th>Added</th>
                     <th>Actions</th>
                   </tr>
@@ -280,7 +272,7 @@
             <div class="agent-grid">
               <article class="agent-card"><div><strong>Signal Watcher</strong><span>Idle</span></div><p>Monitors hiring, funding, news, and tech stack signals</p><small><b>Last run:</b> Never</small></article>
               <article class="agent-card"><div><strong>Lead Researcher</strong><span>Idle</span></div><p>Enriches companies and contacts via Apollo and Clearbit</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>Persona Builder</strong><span>Idle</span></div><p>Builds psychographic profiles of decision makers</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card" data-agent-card="persona_builder"><div><strong>Persona Builder</strong><span>Idle</span></div><p>Builds psychographic profiles of decision makers</p><small data-agent-last-run><b>Last run:</b> Never</small></article>
               <article class="agent-card"><div><strong>Message Writer</strong><span>Idle</span></div><p>Writes personalized multi-channel outreach</p><small><b>Last run:</b> Never</small></article>
               <article class="agent-card"><div><strong>Outreach Executor</strong><span>Idle</span></div><p>Sends emails and WhatsApp messages</p><small><b>Last run:</b> Never</small></article>
               <article class="agent-card"><div><strong>Follow-up Scheduler</strong><span>Idle</span></div><p>Manages intelligent multi-step follow-up sequences</p><small><b>Last run:</b> Never</small></article>
@@ -320,7 +312,7 @@
               <article class="guide-step"><span>1</span><div><h3>Connect Your Integrations</h3><p>Start in Settings -> Integrations. Connect Gmail for email outreach, Apollo.io for lead enrichment, HubSpot to sync your CRM, Slack for alerts, Notion for playbooks, and WhatsApp for multi-channel outreach. You don't need all of them to start: Gmail and Apollo are enough to run your first campaign.</p><em>Feature available in: Feature 5 - Integrations</em></div></article>
               <article class="guide-step"><span>2</span><div><h3>Create a Campaign</h3><p>Go to Campaigns and click New Campaign. Give it a name and write your Ideal Customer Profile (ICP): describe exactly who you are targeting by industry, company size, region, job titles, and the problem you solve for them. This ICP is what the agents use to score and prioritize leads.</p><em>Feature available in: Feature 3 - Campaigns</em></div></article>
               <article class="guide-step"><span>3</span><div><h3>Add Leads</h3><p>Go to Leads and add leads manually or import a CSV. At minimum you need a company name and domain. Everything else, from contact details to tech stack and pain points, gets filled in automatically by the Lead Researcher agent in the next step.</p><em>Feature available in: Feature 4 - Leads</em></div></article>
-              <article class="guide-step"><span>4</span><div><h3>Run the Lead Researcher Agent</h3><p>Select a lead and click Research. The Lead Researcher agent calls Apollo.io and Clearbit to enrich the company with firmographic data, finds the right decision maker contact, verifies their email, and detects what tools they currently use. Results are cached for 30 days so you never pay twice for the same lead.</p><em>Feature available in: Feature 5 - Lead Researcher</em></div></article>
+              <article class="guide-step"><span>4</span><div><h3>Run the Lead Researcher Agent</h3><p>Select a lead and click Research. The Lead Researcher agent calls Apollo.io and Clearbit to enrich the company with firmographic data, finds a decision maker contact when Apollo returns one, detects likely tools, and adds AI sales insights. Results are cached for 30 days so you never spend Apollo credits twice for the same domain.</p><em>Feature available in: Feature 5 - Lead Researcher</em></div></article>
               <article class="guide-step"><span>5</span><div><h3>Build the Persona</h3><p>After research, click Build Persona. The Persona Builder agent reads the decision maker's LinkedIn posts, writing style, and role context to understand how they communicate and what they care about. It scores them on five dimensions: communication style, pain intensity, decision authority, budget likelihood, and preferred channel.</p><em>Feature available in: Feature 6 - Persona Builder</em></div></article>
               <article class="guide-step"><span>6</span><div><h3>Generate Outreach</h3><p>Click Write Message. The Message Writer agent uses the lead profile, persona, and your campaign playbook to write three outreach variants: direct, question-based, and value-led. It picks the right channel based on the lead's region and persona. Review the variants and approve one before sending.</p><em>Feature available in: Feature 7 - Message Writer</em></div></article>
               <article class="guide-step"><span>7</span><div><h3>Send and Track</h3><p>Click Send. The Outreach Executor sends via Gmail or WhatsApp, logs the activity to HubSpot, and notifies your Slack channel. You can track open rates, clicks, and replies in the Messages section. The Follow-up Scheduler automatically queues follow-ups based on engagement, so no manual reminders are needed.</p><em>Feature available in: Feature 8-11 - Outreach</em></div></article>
@@ -344,7 +336,9 @@
       <div class="modal-card campaign-modal-card" role="dialog" aria-modal="true" aria-labelledby="campaignModalTitle">
         <button class="modal-close" id="btnCloseCampaignModal" type="button" aria-label="Close campaign modal">x</button>
         <h2 id="campaignModalTitle">New Campaign</h2>
-        <form id="campaignForm" novalidate>
+
+        <!-- EDIT MODE: simple form -->
+        <form id="campaignForm" novalidate hidden>
           <label for="campaignName">Campaign Name *</label>
           <input id="campaignName" type="text" placeholder="e.g. SaaS Founders Q3" maxlength="80" />
           <p class="field-error" id="campaignNameError"></p>
@@ -375,6 +369,180 @@
             <button class="btn-filled" id="btnSaveCampaign" type="submit">Save Campaign</button>
           </div>
         </form>
+
+        <!-- CREATE MODE: 3-step ICP wizard -->
+        <div id="campaignWizard" hidden>
+          <div class="wizard-progress" id="wizardProgress" hidden>
+            <div class="wizard-dots" aria-hidden="true">
+              <span class="wizard-dot" data-dot="1"></span>
+              <span class="wizard-dot" data-dot="2"></span>
+              <span class="wizard-dot" data-dot="3"></span>
+            </div>
+            <span class="wizard-step-label" id="wizardStepLabel">Step 2 of 3</span>
+          </div>
+
+          <!-- STEP 1: Basic info + path selection -->
+          <div class="wizard-step is-active" id="wizardStep1">
+            <label for="wizName">Campaign Name *</label>
+            <input id="wizName" type="text" placeholder="e.g. SaaS Founders Q3" maxlength="80" />
+            <p class="field-error" id="wizNameError"></p>
+
+            <label for="wizDesc">Description</label>
+            <textarea id="wizDesc" rows="2" placeholder="What is this campaign about? (optional)"></textarea>
+
+            <h3 class="wizard-heading">How would you like to define your target audience?</h3>
+            <p class="wizard-sub">Proscout will use this to find and qualify leads automatically.</p>
+
+            <div class="icp-option-grid" id="icpOptionGrid" role="radiogroup" aria-label="ICP definition method">
+              <button type="button" class="icp-option-card" data-path="samples" role="radio" aria-checked="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-8 0M4 20a6 6 0 0 1 12 0M17 8a3 3 0 0 1 0 6M18.5 17a5 5 0 0 1 1.5 3" /></svg>
+                <strong>Sample companies</strong>
+                <span>Paste domains of companies you've sold to or want to target. We'll find the pattern.</span>
+              </button>
+              <button type="button" class="icp-option-card" data-path="guided" role="radio" aria-checked="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
+                <strong>Guided setup</strong>
+                <span>Answer a few simple questions about who you're targeting.</span>
+              </button>
+              <button type="button" class="icp-option-card" data-path="ai" role="radio" aria-checked="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6zM18 14l.8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8zM6 14l.6 1.6L8 16l-1.4.4L6 18l-.6-1.6L4 16l1.4-.4z" /></svg>
+                <strong>AI suggestion</strong>
+                <span>Describe what your product does and AI will suggest your ideal customer.</span>
+              </button>
+            </div>
+
+            <div class="modal-footer">
+              <button class="btn-ghost" id="btnCancelWizard" type="button">Cancel</button>
+              <button class="btn-filled" id="wizNext1" type="button" disabled>Next &rarr;</button>
+            </div>
+          </div>
+
+          <!-- STEP 2: ICP definition (path-dependent) -->
+          <div class="wizard-step" id="wizardStep2" hidden>
+            <!-- PATH A: sample companies -->
+            <div class="wizard-path" id="wizPathSamples" hidden>
+              <h3 class="wizard-heading">Paste your sample company domains</h3>
+              <p class="wizard-sub">Add 3-10 companies you've already sold to, had interest from, or wish you could sell to.</p>
+              <div class="tag-input" id="domainTagInput">
+                <span class="tag-pills" id="domainPills"></span>
+                <input id="domainInput" type="text" placeholder="Type a domain and press Enter" autocomplete="off" />
+              </div>
+              <p class="tag-hint">e.g. stripe.com, notion.so, linear.app</p>
+              <p class="field-error" id="domainError"></p>
+            </div>
+
+            <!-- PATH B: guided setup -->
+            <div class="wizard-path" id="wizPathGuided" hidden>
+              <h3 class="wizard-heading">Tell us who you're targeting</h3>
+              <div class="guided-grid">
+                <div class="form-field">
+                  <label for="guidedIndustry">What industry are you targeting? *</label>
+                  <select id="guidedIndustry">
+                    <option value="">Select industry</option>
+                    <option>SaaS / Software</option>
+                    <option>Fintech</option>
+                    <option>HR Tech</option>
+                    <option>Healthcare</option>
+                    <option>E-commerce</option>
+                    <option>Logistics</option>
+                    <option>EdTech</option>
+                    <option>MarTech</option>
+                    <option>DevTools</option>
+                    <option>Cybersecurity</option>
+                    <option>Real Estate</option>
+                    <option>Hospitality</option>
+                    <option>Legal Tech</option>
+                    <option>Other</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="guidedSize">Company size *</label>
+                  <select id="guidedSize">
+                    <option value="">Select size</option>
+                    <option>1-10 employees</option>
+                    <option>11-50 employees</option>
+                    <option>51-200 employees</option>
+                    <option>201-500 employees</option>
+                    <option>500+ employees</option>
+                    <option>Any size</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="guidedRegion">Primary region *</label>
+                  <select id="guidedRegion">
+                    <option value="">Select region</option>
+                    <option>North America</option>
+                    <option>Europe</option>
+                    <option>MENA</option>
+                    <option>South Asia</option>
+                    <option>Latin America</option>
+                    <option>Southeast Asia</option>
+                    <option>Global</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="guidedJobTitle">Job title to target *</label>
+                  <input id="guidedJobTitle" type="text" placeholder="e.g. VP Sales, CTO, Head of Marketing" />
+                </div>
+                <div class="form-field full">
+                  <label for="guidedProblem">What problem does your product solve? *</label>
+                  <textarea id="guidedProblem" rows="3" placeholder="e.g. We help sales teams automate their outbound prospecting so they spend less time on research and more time selling."></textarea>
+                </div>
+              </div>
+              <p class="field-error" id="guidedError"></p>
+            </div>
+
+            <!-- PATH C: AI suggestion -->
+            <div class="wizard-path" id="wizPathAi" hidden>
+              <h3 class="wizard-heading">Describe what your product does</h3>
+              <p class="wizard-sub">Be as specific as possible about the problem you solve and who benefits most.</p>
+              <textarea
+                id="productDescription"
+                rows="5"
+                placeholder="e.g. I built a reservation management tool for restaurants that reduces no-shows by sending automated SMS reminders and letting customers reschedule easily. Currently used by a few friends who own restaurants."
+              ></textarea>
+              <p class="field-error" id="aiError"></p>
+            </div>
+
+            <div class="wizard-loading" id="wizardLoading" hidden>
+              <span class="btn-spinner"></span>
+              <span id="wizardLoadingMsg">Working...</span>
+            </div>
+
+            <div class="modal-footer">
+              <button class="btn-ghost" id="wizBack2" type="button">&larr; Back</button>
+              <button class="btn-filled" id="wizGenerate" type="button">Continue &rarr;</button>
+            </div>
+          </div>
+
+          <!-- STEP 3: review & confirm -->
+          <div class="wizard-step" id="wizardStep3" hidden>
+            <!-- Path A & B: single generated ICP -->
+            <div id="wizReviewSingle" hidden>
+              <label for="generatedIcp">Your Ideal Customer Profile</label>
+              <p class="wizard-sub">Generated by AI — review and edit before saving.</p>
+              <textarea id="generatedIcp" class="ai-generated" rows="6"></textarea>
+              <p class="ai-note">&#10022; Generated by AI &middot; You can edit this</p>
+            </div>
+
+            <!-- Path C: choose between 3 options -->
+            <div id="wizReviewOptions" hidden>
+              <h3 class="wizard-heading">Choose your ideal customer profile</h3>
+              <p class="wizard-sub">Select the one that best fits, or edit after selecting.</p>
+              <div class="icp-suggestion-cards" id="icpOptionCards"></div>
+              <div id="icpOptionEditWrap" hidden>
+                <label for="selectedIcp">Your Ideal Customer Profile</label>
+                <textarea id="selectedIcp" class="ai-generated" rows="6"></textarea>
+                <p class="ai-note">&#10022; Generated by AI &middot; You can edit this</p>
+              </div>
+            </div>
+
+            <div class="modal-footer">
+              <button class="btn-ghost" id="wizBack3" type="button">&larr; Back</button>
+              <button class="btn-filled" id="wizCreate" type="button">Create Campaign &rarr;</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -417,113 +585,33 @@
     </aside>
 
     <div class="modal-overlay" id="leadModal" hidden>
-      <div class="modal-card lead-modal-card" role="dialog" aria-modal="true" aria-labelledby="leadModalTitle">
+      <div class="modal-card lead-quickadd-card" role="dialog" aria-modal="true" aria-labelledby="leadModalTitle">
         <button class="modal-close" id="btnCloseLeadModal" type="button" aria-label="Close lead modal">x</button>
-        <h2 id="leadModalTitle">Add Lead</h2>
+        <h2 id="leadModalTitle">Add Target Company</h2>
         <form id="leadForm" novalidate>
-          <div class="lead-form-grid">
-            <div class="form-field full">
-              <label for="leadCompanyName">Company Name *</label>
-              <input id="leadCompanyName" type="text" maxlength="120" autocomplete="organization" />
-              <p class="field-error" id="leadCompanyError"></p>
-              <p class="field-warning" id="leadCompanyWarning"></p>
-            </div>
+          <div class="form-field full">
+            <label for="leadDomain">Company domain or name *</label>
+            <input id="leadDomain" class="lead-domain-input" type="text" placeholder="e.g. stripe.com or Stripe" autocomplete="off" />
+            <p class="lead-domain-helper">Just the domain is enough — Proscout will find the decision makers and enrich everything else automatically.</p>
+            <p class="field-error" id="leadDomainError"></p>
+            <p class="field-warning" id="leadCompanyWarning"></p>
+          </div>
 
-            <div class="form-field">
-              <label for="leadCompanyDomain">Company Domain</label>
-              <input id="leadCompanyDomain" type="text" placeholder="acme.com" autocomplete="url" />
-            </div>
-            <div class="form-field">
-              <label for="leadCompanySize">Company Size</label>
-              <select id="leadCompanySize">
-                <option value="">Unknown</option>
-                <option value="1-10">1-10</option>
-                <option value="11-50">11-50</option>
-                <option value="51-200">51-200</option>
-                <option value="201-500">201-500</option>
-                <option value="500+">500+</option>
-              </select>
-            </div>
+          <div class="form-field full">
+            <label for="leadCampaign">Add to campaign (optional)</label>
+            <select id="leadCampaign">
+              <option value="">No campaign</option>
+            </select>
+          </div>
 
-            <div class="form-field">
-              <label for="leadIndustry">Industry</label>
-              <input id="leadIndustry" type="text" list="leadIndustryOptions" />
-              <datalist id="leadIndustryOptions">
-                <option value="SaaS"></option>
-                <option value="Fintech"></option>
-                <option value="HR Tech"></option>
-                <option value="Healthcare"></option>
-                <option value="E-commerce"></option>
-                <option value="Logistics"></option>
-                <option value="EdTech"></option>
-                <option value="MarTech"></option>
-                <option value="DevTools"></option>
-                <option value="Cybersecurity"></option>
-                <option value="Other"></option>
-              </datalist>
-            </div>
-            <div class="form-field">
-              <label for="leadCountry">Country</label>
-              <input id="leadCountry" type="text" autocomplete="country-name" />
-            </div>
-
-            <div class="form-field">
-              <label for="leadCampaignId">Assign to Campaign</label>
-              <select id="leadCampaignId">
-                <option value="">Not assigned</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="leadSignalType">Signal Type</label>
-              <select id="leadSignalType">
-                <option value="manual">Manual</option>
-                <option value="hiring">Hiring</option>
-                <option value="funding">Funding</option>
-                <option value="news">News</option>
-                <option value="tech_change">Tech Change</option>
-              </select>
-            </div>
-
-            <div class="form-field" id="leadSignalStrengthField" hidden>
-              <label for="leadSignalStrength">Signal Strength</label>
-              <select id="leadSignalStrength">
-                <option value="">Select strength</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-            <div class="form-field lead-grid-spacer"></div>
-
-            <div class="form-divider full">Contact Information (optional)</div>
-
-            <div class="form-field">
-              <label for="leadContactName">Contact Name</label>
-              <input id="leadContactName" type="text" autocomplete="name" />
-            </div>
-            <div class="form-field">
-              <label for="leadContactTitle">Contact Title</label>
-              <input id="leadContactTitle" type="text" />
-            </div>
-
-            <div class="form-field">
-              <label for="leadContactEmail">Contact Email</label>
-              <input id="leadContactEmail" type="email" autocomplete="email" />
-            </div>
-            <div class="form-field">
-              <label for="leadContactLinkedin">LinkedIn URL</label>
-              <input id="leadContactLinkedin" type="url" />
-            </div>
-
-            <div class="form-field full">
-              <label for="leadNotes">Notes</label>
-              <textarea id="leadNotes" rows="3"></textarea>
-            </div>
+          <button class="lead-note-toggle" id="leadNoteToggle" type="button">+ Add a note</button>
+          <div class="form-field full" id="leadNoteWrap" hidden>
+            <textarea id="leadNotes" rows="2" placeholder="Any context about why you're targeting this company..."></textarea>
           </div>
 
           <div class="modal-footer">
             <button class="btn-ghost" id="btnCancelLead" type="button">Cancel</button>
-            <button class="btn-filled" id="btnSaveLead" type="submit">Save Lead</button>
+            <button class="btn-filled" id="btnSaveLead" type="submit">Add to Pipeline &rarr;</button>
           </div>
         </form>
       </div>
@@ -533,6 +621,10 @@
       <div class="modal-card csv-modal-card" role="dialog" aria-modal="true" aria-labelledby="csvModalTitle">
         <button class="modal-close" id="btnCloseCsvModal" type="button" aria-label="Close CSV import modal">x</button>
         <h2 id="csvModalTitle">Import Leads from CSV</h2>
+        <div class="csv-template-note">
+          <p>Your CSV only needs one column: <strong>domain</strong>. Optionally add a <strong>campaign</strong> column.</p>
+          <button class="csv-template-link" id="btnDownloadTemplate" type="button">Download CSV template</button>
+        </div>
         <div class="csv-drop-zone" id="csvDropZone">
           <input id="csvFileInput" type="file" accept=".csv,text/csv" hidden />
           <strong>Drop your CSV here or click to browse</strong>
