@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -11,6 +13,16 @@ from fastapi.staticfiles import StaticFiles
 from api.campaigns import router as campaigns_router
 from api.health import router as health_router
 from api.leads import router as leads_router
+from api.messages import email_router, lead_messages_router, messages_router, suppressions_router
+from api.sequences import (
+    followup_messages_router,
+    followups_router,
+    lead_sequence_router,
+    sequences_router,
+)
+from api.unsubscribe import router as unsubscribe_router
+from services.sequence_service import scheduler_enabled
+from workers.scheduler import scheduler_loop
 from proscout.api.routes import analytics, auth, console
 
 logging.basicConfig(level=logging.INFO)
@@ -20,7 +32,16 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Revela API started, database connected")
+    scheduler_task = None
+    if scheduler_enabled():
+        scheduler_task = asyncio.create_task(scheduler_loop(), name="followup-scheduler")
+    else:
+        logger.info("[Scheduler] disabled (SCHEDULER_ENABLED is not true)")
     yield
+    if scheduler_task is not None:
+        scheduler_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await scheduler_task
 
 
 app = FastAPI(title="Revela API", lifespan=lifespan)
@@ -39,6 +60,15 @@ app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(console.router, prefix="/api/v1")
 app.include_router(leads_router)
+app.include_router(lead_messages_router)
+app.include_router(messages_router)
+app.include_router(email_router)
+app.include_router(suppressions_router)
+app.include_router(unsubscribe_router)
+app.include_router(lead_sequence_router)
+app.include_router(followups_router)
+app.include_router(sequences_router)
+app.include_router(followup_messages_router)
 
 
 @app.get("/healthz", tags=["system"])

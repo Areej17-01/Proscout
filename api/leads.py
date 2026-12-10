@@ -430,6 +430,19 @@ async def research_lead(
     except ValueError as exc:
         await reset_research_status(db, user.id, lead.id)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        await reset_research_status(db, user.id, lead.id)
+        if str(exc).startswith("OpenRouter"):
+            code = (
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if "rate limit" in str(exc)
+                else status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Lead research failed",
+        ) from exc
     except Exception as exc:
         await reset_research_status(db, user.id, lead.id)
         raise HTTPException(
@@ -472,6 +485,18 @@ async def build_lead_persona(
         persona = await run_persona_builder(str(lead.id), str(user.id))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        if str(exc).startswith("OpenRouter"):
+            code = (
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if "rate limit" in str(exc)
+                else status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Persona build failed",
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

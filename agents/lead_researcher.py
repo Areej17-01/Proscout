@@ -18,26 +18,27 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 APOLLO_ORG_ENRICH_URL = "https://api.apollo.io/api/v1/organizations/enrich"
-APOLLO_PEOPLE_SEARCH_URL = "https://api.apollo.io/api/v1/mixed_people/api_search"
 CLEARBIT_AUTOCOMPLETE_URL = "https://autocomplete.clearbit.com/v1/companies/suggest"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 PROSPEO_ENRICH_PERSON_URL = "https://api.prospeo.io/enrich-person"
 PROSPEO_SEARCH_PERSON_URL = "https://api.prospeo.io/search-person"
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 CACHE_TTL_SECONDS = 2_592_000
-CONTACT_TITLES = [
-    "CEO",
-    "Co-Founder",
-    "Founder",
-    "VP Sales",
-    "Head of Sales",
-    "VP Marketing",
-    "CMO",
-    "CTO",
-    "VP Engineering",
-    "COO",
-    "President",
-]
+CONTACT_TITLE_PATTERNS = (
+    (r"\bceo\b|chief executive officer",),
+    (r"co[ -]?founder",),
+    (r"(?<!co[ -])\bfounder\b",),
+    (r"\bcro\b|chief revenue officer",),
+    (r"\bvp\b.*sales|vice president.*sales",),
+    (r"head of sales",),
+    (r"\bvp\b.*marketing|vice president.*marketing",),
+    (r"\bcmo\b|chief marketing officer",),
+    (r"\bcoo\b|chief operating officer",),
+    (r"\bpresident\b",),
+    (r"\bvp\b.*engineering|vice president.*engineering",),
+    (r"\bcto\b|chief technology officer",),
+)
+VERIFIED_EMAIL_STATUSES = {"VERIFIED", "VALID", "DELIVERABLE", "SAFE"}
 
 
 def clean_string(value: Any) -> str | None:
@@ -45,6 +46,17 @@ def clean_string(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def inferred_value(value: Any) -> str | None:
+    text = clean_string(value)
+    if text and text.lower() not in {"unknown", "n/a", "not available", "null", "none"}:
+        return text
+    return None
+
+
+def inferred_list(value: Any) -> list[str]:
+    return [item for item in list_from_unknown(value) if inferred_value(item)]
 
 
 def normalize_domain(value: str | None) -> str | None:
@@ -155,6 +167,7 @@ def empty_apollo_data() -> dict[str, Any]:
         "facebook_url": None,
         "short_description": None,
         "funding_total": None,
+        "estimated_revenue": None,
         "latest_funding_stage": None,
         "founded_year": None,
         "technologies": [],
@@ -211,7 +224,7 @@ async def cache_profile(cache_key: str, profile: dict[str, Any]) -> None:
         return
     try:
         await client.set(cache_key, json.dumps(profile), ex=CACHE_TTL_SECONDS)
-        domain = cache_key.removeprefix("lead_research:")
+        domain = cache_key.removeprefix("lead_research:v2:")
         logger.info(
             "[Lead Researcher] Cached enrichment for %s - won't use Apollo credits again for 30 days",
             domain,
@@ -236,18 +249,10 @@ def apollo_error_detail(response: httpx.Response) -> str:
         return response.text[:300]
 
 
-def apollo_auth_headers(api_key: str, mode: str) -> dict[str, str]:
-    headers = {"accept": "application/json"}
-    if mode == "bearer":
-        headers["Authorization"] = f"Bearer {api_key}"
-    else:
-        headers["x-api-key"] = api_key
-    return headers
 
 
 async def enrich_company_with_apollo(
     domain: str,
-    company_name: str | None = None,
 ) -> tuple[dict[str, Any], bool, int]:
     data = empty_apollo_data()
     api_key = os.getenv("APOLLO_API_KEY")
@@ -256,32 +261,17 @@ async def enrich_company_with_apollo(
         return data, False, 0
 
     try:
-        params = {
-            "domain": domain,
-            "website": f"https://{domain}",
-        }
-        if company_name:
-            params["name"] = company_name
-        response: httpx.Response | None = None
+        # Apollo requires API keys in this header even for GET enrichment requests.
+        params = {"domain": domain}
         async with httpx.AsyncClient(timeout=10.0) as client:
-            for auth_mode in ("bearer", "x-api-key"):
-                response = await client.get(
-                    APOLLO_ORG_ENRICH_URL,
-                    params=params,
-                    headers=apollo_auth_headers(api_key, auth_mode),
-                )
-                if response.status_code != 401:
-                    break
-                logger.warning(
-                    "[Lead Researcher] Apollo enrichment auth failed for %s with %s auth",
-                    domain,
-                    auth_mode,
-                )
-        if response is None:
-            return data, False, 0
+            response = await client.get(
+                APOLLO_ORG_ENRICH_URL,
+                params=params,
+                headers={"X-Api-Key": api_key, "accept": "application/json"},
+            )
         credits_used = 1
         if response.status_code == 429:
-            logger.warning("[Lead Researcher] Apollo monthly limit reached - using AI-only enrichment")
+            logger.warning("[Lead Researcher] Apollo limit reached for %s", domain)
             return data, False, credits_used
         if response.status_code >= 400:
             logger.warning(
@@ -298,7 +288,9 @@ async def enrich_company_with_apollo(
             logger.warning("[Lead Researcher] Apollo enrichment failed for %s: empty organization", domain)
             return data, False, credits_used
 
-        funding = org.get("funding") or {}
+        funding = org.get("funding")
+        if not isinstance(funding, dict):
+            funding = {}
         technologies = list_from_unknown(org.get("technology_names"))
         keywords = list_from_unknown(org.get("keywords"))
         employee_count = coerce_int(org.get("estimated_num_employees"))
@@ -316,6 +308,7 @@ async def enrich_company_with_apollo(
                 "facebook_url": org.get("facebook_url"),
                 "short_description": org.get("short_description"),
                 "funding_total": funding.get("funding_total") or org.get("funding_total"),
+                "estimated_revenue": org.get("estimated_annual_revenue"),
                 "latest_funding_stage": org.get("latest_funding_stage"),
                 "founded_year": org.get("founded_year"),
                 "technologies": technologies,
@@ -335,129 +328,10 @@ async def enrich_company_with_apollo(
         return data, False, 1
 
 
-def normalize_apollo_contact(item: dict[str, Any]) -> dict[str, Any]:
-    first_name = clean_string(item.get("first_name"))
-    last_name = clean_string(item.get("last_name") or item.get("last_name_obfuscated"))
-    name = clean_string(item.get("name")) or " ".join(
-        part for part in (first_name, last_name) if part
-    ).strip()
-    email = clean_string(item.get("email"))
-    if not email and item.get("has_email") is True:
-        email = None
-    return {
-        "name": name or clean_string(item.get("email")) or "Unknown contact",
-        "title": clean_string(item.get("title")),
-        "email": email,
-        "linkedin": clean_string(item.get("linkedin_url")),
-        "seniority": clean_string(item.get("seniority")),
-        "department": clean_string(item.get("department") or item.get("function")),
-        "apollo_id": clean_string(item.get("id")),
-        "has_email": item.get("has_email"),
-    }
-
-
-def apollo_contact_priority(contact: dict[str, Any], index: int) -> tuple[int, int]:
-    seniority = str(contact.get("seniority") or "").lower()
-    has_email = bool(contact.get("email"))
-    if has_email and seniority in {"c_suite", "founder"}:
-        return (0, index)
-    if has_email and seniority == "vp":
-        return (1, index)
-    if has_email:
-        return (2, index)
-    if seniority in {"c_suite", "founder"}:
-        return (3, index)
-    return (4, index)
-
-
-async def find_contacts_with_apollo(
-    domain: str,
-    organization_id: str | None,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], bool, int]:
-    api_key = os.getenv("APOLLO_API_KEY")
-    if not api_key or not organization_id:
-        return None, [], False, 0
-
-    try:
-        query_params: list[tuple[str, str | int | bool]] = [
-            ("page", 1),
-            ("per_page", 5),
-            ("include_similar_titles", True),
-            ("q_organization_domains_list[]", domain),
-            ("organization_ids[]", organization_id),
-        ]
-        query_params.extend(("person_titles[]", title) for title in CONTACT_TITLES)
-        query_params.extend(
-            ("person_seniorities[]", seniority)
-            for seniority in ("owner", "founder", "c_suite", "vp", "head")
-        )
-        response: httpx.Response | None = None
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            for auth_mode in ("bearer", "x-api-key"):
-                headers = apollo_auth_headers(api_key, auth_mode)
-                headers["Content-Type"] = "application/json"
-                response = await client.post(
-                    APOLLO_PEOPLE_SEARCH_URL,
-                    headers=headers,
-                    params=query_params,
-                )
-                if response.status_code != 401:
-                    break
-                logger.warning(
-                    "[Lead Researcher] Apollo contacts auth failed for %s with %s auth",
-                    domain,
-                    auth_mode,
-                )
-        if response is None:
-            return None, [], False, 0
-        credits_used = 0
-        if response.status_code == 429:
-            logger.warning("[Lead Researcher] Apollo monthly limit reached - using AI-only enrichment")
-            return None, [], False, credits_used
-        if response.status_code == 403:
-            logger.warning(
-                "[Lead Researcher] Apollo contacts require a master API key for %s - %s",
-                domain,
-                apollo_error_detail(response),
-            )
-            return None, [], False, credits_used
-        if response.status_code >= 400:
-            logger.warning(
-                "[Lead Researcher] Apollo contacts failed for %s: HTTP %s - %s",
-                domain,
-                response.status_code,
-                apollo_error_detail(response),
-            )
-            return None, [], False, credits_used
-
-        raw = response.json()
-        raw_people = raw.get("people") or raw.get("contacts") or raw.get("mixed_people") or []
-        contacts = [
-            normalize_apollo_contact(item)
-            for item in raw_people
-            if isinstance(item, dict)
-        ]
-        ranked = [
-            contact
-            for _, contact in sorted(
-                enumerate(contacts),
-                key=lambda pair: apollo_contact_priority(pair[1], pair[0]),
-            )
-        ][:3]
-        primary = ranked[0] if ranked else None
-        additional = ranked[1:3]
-        logger.info("[Lead Researcher] Apollo contacts: %s found", len(ranked))
-        return primary, additional, bool(ranked), credits_used
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[Lead Researcher] Apollo contacts failed for %s: %s", domain, exc)
-        return None, [], False, 1
 
 
 def prospeo_headers(api_key: str) -> dict[str, str]:
-    return {
-        "Content-Type": "application/json",
-        "X-KEY": api_key,
-    }
+    return {"Content-Type": "application/json", "X-KEY": api_key}
 
 
 def prospeo_error_detail(response: httpx.Response) -> str:
@@ -505,7 +379,10 @@ def normalize_prospeo_contact(item: dict[str, Any]) -> dict[str, Any]:
         "name": name or "Unknown contact",
         "title": title,
         "email": email,
-        "email_status": email_details.get("status") if email_details else None,
+        "email_status": (
+            (email_details or {}).get("status")
+            or clean_string(person.get("email_status") or person.get("verification_status"))
+        ),
         "email_revealed": email_details.get("revealed") if email_details else None,
         "verification_method": email_details.get("verification_method") if email_details else None,
         "email_mx_provider": email_details.get("email_mx_provider") if email_details else None,
@@ -519,29 +396,33 @@ def normalize_prospeo_contact(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def prospeo_contact_priority(contact: dict[str, Any], index: int) -> tuple[int, int]:
-    title = str(contact.get("title") or "").lower()
-    seniority = str(contact.get("seniority") or "").lower()
-    has_email = bool(contact.get("email"))
-    is_founder = "founder" in title or seniority == "founder"
-    is_c_suite = any(term in title for term in ("ceo", "chief", "president")) or seniority in {
-        "c_suite",
-        "owner",
+def contact_title_priority(contact: dict[str, Any]) -> int:
+    title = clean_string(contact.get("title")) or ""
+    for index, patterns in enumerate(CONTACT_TITLE_PATTERNS):
+        if any(re.search(pattern, title, re.IGNORECASE) for pattern in patterns):
+            return index
+    return len(CONTACT_TITLE_PATTERNS)
+
+
+def verified_domain_email(contact: dict[str, Any], domain: str) -> bool:
+    email = clean_string(contact.get("email"))
+    status = clean_string(contact.get("verification_status") or contact.get("email_status"))
+    return bool(
+        email
+        and email.rpartition("@")[2].lower() == domain.lower()
+        and status
+        and status.upper() in VERIFIED_EMAIL_STATUSES
+    )
+
+
+def public_contact(contact: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": contact.get("name"),
+        "title": contact.get("title"),
+        "email": contact.get("email"),
+        "linkedin": contact.get("linkedin"),
+        "verification_status": "VERIFIED",
     }
-    is_vp = "vp " in f"{title} " or "vice president" in title or seniority == "vp"
-    is_head = title.startswith("head of") or seniority == "head"
-    is_growth_sales = any(term in title for term in ("sales", "growth", "revenue", "marketing", "gtm"))
-    if has_email and (is_founder or is_c_suite):
-        return (0, index)
-    if has_email and (is_vp or is_head) and is_growth_sales:
-        return (1, index)
-    if has_email:
-        return (2, index)
-    if is_founder or is_c_suite:
-        return (3, index)
-    if (is_vp or is_head) and is_growth_sales:
-        return (4, index)
-    return (5, index)
 
 
 async def enrich_person_with_prospeo(contact: dict[str, Any], domain: str) -> tuple[dict[str, Any] | None, int]:
@@ -600,28 +481,24 @@ async def enrich_person_with_prospeo(contact: dict[str, Any], domain: str) -> tu
             return None, 0
         enriched = normalize_prospeo_contact(person)
         merged = {**contact, **{key: value for key, value in enriched.items() if value}}
+        if enriched.get("email"):
+            # The request uses only_verified_email=True; Prospeo can omit the status label.
+            merged["email_status"] = enriched.get("email_status") or "VERIFIED"
         return merged, 1 if merged.get("email") else 0
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Lead Researcher] Prospeo enrich-person failed for %s: %s", domain, exc)
         return None, 0
 
 
-async def find_contacts_with_prospeo(
-    domain: str,
-    company_name: str | None,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], bool, int]:
+async def find_contact_with_prospeo(domain: str) -> tuple[dict[str, Any] | None, bool, int]:
     api_key = os.getenv("PROSPEO_API_KEY")
     if not api_key:
         logger.warning("[Lead Researcher] Prospeo skipped: PROSPEO_API_KEY is not configured")
-        return None, [], False, 0
+        return None, False, 0
 
     payload = {
         "page": 1,
-        "filters": {
-            "company": {
-                "websites": {"include": [domain]},
-            }
-        },
+        "filters": {"company": {"websites": {"include": [domain]}}},
     }
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -632,7 +509,7 @@ async def find_contacts_with_prospeo(
             )
         if response.status_code == 429:
             logger.warning("[Lead Researcher] Prospeo rate limit hit while searching %s", domain)
-            return None, [], False, 0
+            return None, False, 0
         if response.status_code >= 400:
             logger.warning(
                 "[Lead Researcher] Prospeo search-person failed for %s: HTTP %s - %s",
@@ -640,72 +517,40 @@ async def find_contacts_with_prospeo(
                 response.status_code,
                 prospeo_error_detail(response),
             )
-            return None, [], False, 0
+            return None, False, 0
 
         response_payload = response.json()
         if response_payload.get("error") is True:
-            logger.warning(
-                "[Lead Researcher] Prospeo search-person failed for %s: %s",
-                domain,
-                response_payload.get("error_message") or response_payload.get("error_code") or response_payload,
-            )
-            return None, [], False, 0
+            logger.warning("[Lead Researcher] Prospeo search-person failed for %s", domain)
+            return None, False, 0
 
-        raw_results = response_payload.get("results") or []
         contacts = [
             normalize_prospeo_contact(item)
-            for item in raw_results
+            for item in (response_payload.get("results") or [])
             if isinstance(item, dict)
         ]
-        ranked = [
-            contact
-            for _, contact in sorted(
-                enumerate(contacts),
-                key=lambda pair: prospeo_contact_priority(pair[1], pair[0]),
-            )
-        ][:5]
-        credits_used = 0 if response_payload.get("free") is True or not ranked else 1
+        credits_used = 0 if response_payload.get("free") is True or not contacts else 1
+        candidates: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        for priority in range(len(CONTACT_TITLE_PATTERNS) + 1):
+            for index, contact in enumerate(contacts):
+                if index not in seen and contact_title_priority(contact) == priority:
+                    candidates.append(contact)
+                    seen.add(index)
 
-        enriched_by_id: dict[str, dict[str, Any]] = {}
-        email_contact: dict[str, Any] | None = None
-        for contact in ranked[:3]:
+        for contact in candidates:
+            if verified_domain_email(contact, domain):
+                return public_contact(contact), True, credits_used
             enriched, enrich_credits = await enrich_person_with_prospeo(contact, domain)
             credits_used += enrich_credits
-            if enriched:
-                key = clean_string(enriched.get("prospeo_person_id")) or clean_string(enriched.get("name"))
-                if key:
-                    enriched_by_id[key] = enriched
-                if enriched.get("email") and email_contact is None:
-                    email_contact = enriched
-                    break
+            if enriched and verified_domain_email(enriched, domain):
+                return public_contact(enriched), True, credits_used
 
-        merged_ranked: list[dict[str, Any]] = []
-        for contact in ranked:
-            key = clean_string(contact.get("prospeo_person_id")) or clean_string(contact.get("name"))
-            merged_ranked.append(enriched_by_id.get(key, contact) if key else contact)
-
-        if email_contact:
-            merged_ranked = [
-                email_contact,
-                *[
-                    contact
-                    for contact in merged_ranked
-                    if (contact.get("prospeo_person_id"), contact.get("name"))
-                    != (email_contact.get("prospeo_person_id"), email_contact.get("name"))
-                ],
-            ]
-
-        primary = merged_ranked[0] if merged_ranked else None
-        additional = merged_ranked[1:3]
-        logger.info(
-            "[Lead Researcher] Prospeo contacts: %s found, %s credits used",
-            len(merged_ranked),
-            credits_used,
-        )
-        return primary, additional, bool(merged_ranked), credits_used
+        logger.info("[Lead Researcher] Prospeo found no verified contact for %s", domain)
+        return None, bool(contacts), credits_used
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Lead Researcher] Prospeo search-person failed for %s: %s", domain, exc)
-        return None, [], False, 0
+        return None, False, 0
 
 
 async def enrich_company_with_clearbit(domain: str) -> tuple[dict[str, Any], bool]:
@@ -803,7 +648,7 @@ async def search_recent_company_signals(company_name: str | None, domain: str) -
     subject = first_present(company_name, domain)
     queries = [
         ("recent_news", f"{subject} news 2025 2026"),
-        ("hiring_financials", f"{subject} hiring layoffs funding 2026"),
+        ("hiring_financials", f"{subject} hiring funding layoffs 2026"),
     ]
     searches = await asyncio.gather(
         *(tavily_search(query, query_type) for query_type, query in queries)
@@ -901,108 +746,59 @@ async def enrich_with_ai(
     domain: str,
     apollo_data: dict[str, Any],
     recent_news: dict[str, Any] | None = None,
-    cached_profile: dict[str, Any] | None = None,
+    clearbit_data: dict[str, Any] | None = None,
+    primary_contact: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], int]:
     api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY")
     if not api_key:
-        logger.warning("[Lead Researcher] AI enrichment skipped: OPENROUTER_API_KEY is not configured")
-        return {}, 0
-
-    known = cached_profile or apollo_data
-    if recent_news is None and cached_profile:
-        recent_news = cached_profile.get("recent_news")
-    apollo_name = known.get("company_name") or known.get("name")
-    apollo_industry = known.get("industry")
-    apollo_employees = (
-        known.get("estimated_num_employees")
-        or known.get("company_size")
-        or known.get("company_size_range")
-    )
-    apollo_country = known.get("country")
-    apollo_city = known.get("city")
-    apollo_technologies = known.get("tech_stack") or known.get("technologies")
-    apollo_funding_stage = known.get("funding_stage") or known.get("latest_funding_stage")
-    apollo_description = known.get("description") or known.get("short_description")
-    apollo_keywords = known.get("keywords")
-    recent_news_context = format_recent_news_for_prompt(recent_news)
+        raise RuntimeError("OpenRouter key is not configured")
 
     system = (
-        "You are a senior B2B sales research analyst at a top sales intelligence firm. "
-        "Your job is to produce accurate, actionable company research profiles for outbound "
-        "sales teams. You have deep knowledge of companies, industries, and B2B buying patterns. "
-        "Respond with ONLY valid JSON. No markdown. No explanation. No code fences."
+        "You analyze B2B company research. Use only the supplied live data. "
+        "Never invent company facts, contacts, funding, technology, or news. "
+        "Mark pain signals, buying triggers, and outreach angles as inferences. "
+        "For unknown scalar fields return JSON null; for unknown lists return []. "
+        "Return valid JSON only."
     )
-    prompt = f"""Produce a complete B2B sales research profile for outbound sales targeting.
+    prompt = f"""Reason over the evidence below for {domain}.
 
-Company domain: {domain}
+LIVE DATA FROM APOLLO (unknown fields are null):
+{json.dumps(apollo_data, default=str)}
 
-LIVE DATA FROM APOLLO:
-Known company name: {apollo_name or 'Unknown'}
-Known industry: {apollo_industry or 'Unknown'}
-Known employee count: {apollo_employees or 'Unknown'}
-Known location: {apollo_country or 'Unknown'}, {apollo_city or 'Unknown'}
-Known tech stack: {apollo_technologies or 'Unknown'}
-Known funding stage: {apollo_funding_stage or 'Unknown'}
-Known description: {apollo_description or 'Unknown'}
-Known keywords: {apollo_keywords or 'Unknown'}
+PROSPEO VERIFIED CONTACT:
+{json.dumps(primary_contact, default=str)}
 
-RECENT NEWS FROM TAVILY LIVE WEB SEARCH:
-{recent_news_context}
+CLEARBIT FALLBACK:
+{json.dumps(clearbit_data, default=str)}
 
-Using your knowledge of this company and domain, produce the most accurate and complete
-profile possible. Treat LIVE DATA and RECENT NEWS as higher priority than your training
-memory. Pain signals, buying triggers, and the outreach angle must reference recent real
-events where available: funding, hiring, layoffs, product launches, partnerships,
-acquisitions, market expansion, leadership changes, and financial signals.
+RECENT NEWS FROM TAVILY:
+{format_recent_news_for_prompt(recent_news)}
 
-Return ONLY this JSON:
+Do not use memory or outside knowledge. Do not fill null Apollo fields with guesses.
+Pain signals and buying triggers are inferences, not established facts.
+Only mention a specific recent event if it appears in RECENT NEWS.
+If the supplied evidence is insufficient for an inference, return null or [].
+
+Return this JSON object:
 {{
-  "company_name": "official company name",
-  "industry": "specific industry vertical e.g. 'B2B SaaS - Sales Intelligence' not just 'Software'",
-  "company_size": "employee range e.g. '1000-5000'",
-  "country": "country name",
-  "city": "headquarters city",
-  "description": "3 sentence company description: what they do, who their customers are, and what makes them notable",
-  "business_model": "B2B/B2C/B2B2C/marketplace",
-  "growth_stage": "startup/growth/scale/enterprise",
-  "funding_stage": "bootstrapped/seed/series-a/series-b/series-c/public/acquired",
-  "estimated_revenue": "revenue range if known e.g. '$10M-$50M ARR' or 'Unknown'",
-  "tech_stack": ["list of tools and technologies they use"],
-  "pain_signals": [
-    "specific pain point a sales rep could reference in an email to this type of company",
-    "another specific pain point",
-    "a third pain point"
-  ],
-  "buying_triggers": [
-    "recent event or situation that would make them buy now",
-    "another buying trigger tied to live context"
-  ],
-  "ideal_outreach_angle": "one sentence on the best angle for cold outreach to this specific company",
-  "company_linkedin": "linkedin.com/company/x or null",
-  "recent_signal_summary": "2 sentence summary of the most important timely signal from RECENT NEWS",
-  "hiring_signals": [
-    "hiring growth/cuts/department signal from RECENT NEWS, or Unknown"
-  ],
-  "leadership_changes": [
-    "recent CEO/CTO/executive change from RECENT NEWS, or Unknown"
-  ],
-  "financial_signals": [
-    "recent revenue/funding/layoff/cost-cutting/spending signal from RECENT NEWS, or Unknown"
-  ],
-  "product_launches": [
-    "recent launch/partnership/acquisition/market expansion from RECENT NEWS, or Unknown"
-  ],
-  "recent_news_references": [
-    {{
-      "title": "source title from RECENT NEWS",
-      "url": "source URL",
-      "why_it_matters": "why this source changes the outreach angle"
-    }}
-  ],
-  "notable_facts": [
-    "interesting fact about this company relevant to sales outreach",
-    "another notable fact"
-  ]
+  "pain_signals": [],
+  "buying_triggers": [],
+  "ideal_outreach_angle": null,
+  "business_model": null,
+  "growth_stage": null,
+  "recent_signal_summary": null,
+  "hiring_signals": [],
+  "leadership_changes": [],
+  "financial_signals": [],
+  "product_launches": [],
+  "recent_news_references": [],
+  "data_confidence": {{
+    "pain_signals": "inferred or unknown",
+    "buying_triggers": "inferred or unknown",
+    "ideal_outreach_angle": "inferred or unknown",
+    "business_model": "inferred or unknown",
+    "growth_stage": "inferred or unknown"
+  }}
 }}"""
 
     payload = {
@@ -1017,63 +813,23 @@ Return ONLY this JSON:
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
+        if response.status_code == 429:
+            raise RuntimeError("OpenRouter rate limit reached; retry research later")
+        if response.status_code == 401:
+            raise RuntimeError("OpenRouter key was rejected (HTTP 401)")
         if response.status_code >= 400:
-            logger.warning("[Lead Researcher] AI enrichment failed for %s: HTTP %s", domain, response.status_code)
-            return {}, 1000
+            raise RuntimeError(f"OpenRouter research failed (HTTP {response.status_code})")
         content = response.json()["choices"][0]["message"]["content"]
         parsed = parse_ai_json(content)
+        if not parsed:
+            raise RuntimeError("OpenRouter returned invalid research JSON")
         logger.info("[Lead Researcher] AI enrichment completed for %s", domain)
         return parsed, 1000
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Lead Researcher] AI enrichment failed for %s: %s", domain, exc)
-        return {}, 1000
-
-
-def needs_ai_refresh(profile: dict[str, Any]) -> bool:
-    return not list_from_unknown(profile.get("pain_signals")) or not list_from_unknown(
-        profile.get("buying_triggers")
-    )
-
-
-def merge_cached_profile(domain: str, cached_profile: dict[str, Any], ai_data: dict[str, Any]) -> dict[str, Any]:
-    if not ai_data:
-        return cached_profile
-    profile = {**cached_profile}
-    profile["pain_signals"] = list_from_unknown(
-        first_present(profile.get("pain_signals"), ai_data.get("pain_signals"))
-    )
-    profile["buying_triggers"] = list_from_unknown(
-        first_present(profile.get("buying_triggers"), ai_data.get("buying_triggers"))
-    )
-    for key in (
-        "business_model",
-        "growth_stage",
-        "estimated_revenue",
-        "ideal_outreach_angle",
-        "recent_signal_summary",
-        "notable_facts",
-    ):
-        profile[key] = first_present(profile.get(key), ai_data.get(key))
-    for key in (
-        "hiring_signals",
-        "leadership_changes",
-        "financial_signals",
-        "product_launches",
-        "recent_news_references",
-    ):
-        profile[key] = list_from_items(first_present(profile.get(key), ai_data.get(key)))
-    profile["tech_stack"] = unique_list(
-        list_from_unknown(profile.get("tech_stack")),
-        list_from_unknown(ai_data.get("tech_stack")),
-    )
-    profile["data_sources"] = unique_list(
-        list_from_unknown(profile.get("data_sources")),
-        ["ai"],
-    )
-    profile.setdefault("company_name", domain)
-    return profile
+        raise
 
 
 def build_profile(
@@ -1084,59 +840,80 @@ def build_profile(
     recent_news: dict[str, Any],
     ai_data: dict[str, Any],
     primary_contact: dict[str, Any] | None,
-    additional_contacts: list[dict[str, Any]],
     data_sources: list[str],
     apollo_credits_used: int,
     prospeo_credits_used: int,
     tavily_credits_used: int,
 ) -> dict[str, Any]:
-    apollo_tech = list_from_unknown(apollo_data.get("technologies"))
-    ai_tech = list_from_unknown(ai_data.get("tech_stack"))
-    tech_stack = unique_list(apollo_tech, ai_tech)
-    sources = data_sources or ["ai_only"]
+    tech_stack = list_from_unknown(apollo_data.get("technologies"))
+    news_available = bool(recent_news.get("events") or recent_news.get("summaries"))
+    ai_confidence = ai_data.get("data_confidence")
+    if not isinstance(ai_confidence, dict):
+        ai_confidence = {}
+    data_confidence = {
+        "company_name": (
+            "apollo" if apollo_data.get("name") else "clearbit" if clearbit_data.get("name") else "unknown"
+        ),
+        "company_size": "apollo" if apollo_data.get("company_size") else "unknown",
+        "industry": "apollo" if apollo_data.get("industry") else "unknown",
+        "country": "apollo" if apollo_data.get("country") else "unknown",
+        "city": "apollo" if apollo_data.get("city") else "unknown",
+        "description": "apollo" if apollo_data.get("short_description") else "unknown",
+        "funding_stage": "apollo" if apollo_data.get("latest_funding_stage") else "unknown",
+        "founded_year": "apollo" if apollo_data.get("founded_year") else "unknown",
+        "employee_count": "apollo" if apollo_data.get("estimated_num_employees") else "unknown",
+        "estimated_revenue": "apollo" if apollo_data.get("estimated_revenue") else "unknown",
+        "company_linkedin": "apollo" if apollo_data.get("linkedin_url") else "unknown",
+        "tech_stack": "apollo" if tech_stack else "unknown",
+        "primary_contact": "prospeo" if primary_contact else "unknown",
+        "recent_news": "tavily" if news_available else "unknown",
+    }
+    for field in ("pain_signals", "buying_triggers", "ideal_outreach_angle", "business_model", "growth_stage"):
+        value = ai_data.get(field)
+        present = bool(inferred_list(value)) if isinstance(value, list) else bool(inferred_value(value))
+        data_confidence[field] = clean_string(ai_confidence.get(field)) if present else "unknown"
+        if not data_confidence[field]:
+            data_confidence[field] = "inferred" if present else "unknown"
 
     return {
         "company_name": first_present(
             apollo_data.get("name"),
-            ai_data.get("company_name"),
             clearbit_data.get("name"),
             lead.company_name,
             domain,
         ),
-        "industry": first_present(apollo_data.get("industry"), ai_data.get("industry"), lead.industry),
+        "industry": first_present(apollo_data.get("industry"), lead.industry),
         "company_size": first_present(
             apollo_data.get("company_size"),
-            ai_data.get("company_size"),
             lead.company_size,
         ),
-        "country": first_present(apollo_data.get("country"), ai_data.get("country"), lead.country),
-        "city": first_present(apollo_data.get("city"), ai_data.get("city")),
-        "description": first_present(apollo_data.get("short_description"), ai_data.get("description")),
-        "business_model": first_present(ai_data.get("business_model")),
-        "growth_stage": first_present(ai_data.get("growth_stage")),
-        "funding_stage": first_present(
-            apollo_data.get("latest_funding_stage"),
-            ai_data.get("funding_stage"),
-        ),
-        "estimated_revenue": first_present(ai_data.get("estimated_revenue")),
+        "country": first_present(apollo_data.get("country"), lead.country),
+        "city": apollo_data.get("city"),
+        "description": apollo_data.get("short_description"),
+        "business_model": inferred_value(ai_data.get("business_model")),
+        "growth_stage": inferred_value(ai_data.get("growth_stage")),
+        "funding_stage": apollo_data.get("latest_funding_stage"),
+        "estimated_revenue": apollo_data.get("estimated_revenue"),
+        "employee_count": apollo_data.get("estimated_num_employees"),
         "tech_stack": tech_stack,
-        "pain_signals": list_from_unknown(ai_data.get("pain_signals")),
-        "buying_triggers": list_from_unknown(ai_data.get("buying_triggers")),
-        "ideal_outreach_angle": first_present(ai_data.get("ideal_outreach_angle")),
-        "recent_signal_summary": first_present(ai_data.get("recent_signal_summary")),
-        "hiring_signals": list_from_unknown(ai_data.get("hiring_signals")),
-        "leadership_changes": list_from_unknown(ai_data.get("leadership_changes")),
-        "financial_signals": list_from_unknown(ai_data.get("financial_signals")),
-        "product_launches": list_from_unknown(ai_data.get("product_launches")),
-        "recent_news_references": list_from_items(ai_data.get("recent_news_references")),
-        "company_linkedin": first_present(
-            apollo_data.get("linkedin_url"),
-            ai_data.get("company_linkedin"),
-        ),
+        "pain_signals": inferred_list(ai_data.get("pain_signals")),
+        "buying_triggers": inferred_list(ai_data.get("buying_triggers")),
+        "ideal_outreach_angle": inferred_value(ai_data.get("ideal_outreach_angle")),
+        "recent_signal_summary": inferred_value(ai_data.get("recent_signal_summary")) if news_available else None,
+        "hiring_signals": inferred_list(ai_data.get("hiring_signals")) if news_available else [],
+        "leadership_changes": inferred_list(ai_data.get("leadership_changes")) if news_available else [],
+        "financial_signals": inferred_list(ai_data.get("financial_signals")) if news_available else [],
+        "product_launches": inferred_list(ai_data.get("product_launches")) if news_available else [],
+        "recent_news_references": [
+            {"title": event.get("title"), "url": event.get("url")}
+            for event in (recent_news.get("events") or [])
+            if isinstance(event, dict)
+        ],
+        "company_linkedin": apollo_data.get("linkedin_url"),
         "company_twitter": apollo_data.get("twitter_url"),
         "company_facebook": apollo_data.get("facebook_url"),
-        "notable_facts": list_from_unknown(ai_data.get("notable_facts")),
-        "founded_year": first_present(apollo_data.get("founded_year"), ai_data.get("founded_year")),
+        "notable_facts": [],
+        "founded_year": apollo_data.get("founded_year"),
         "funding_total": apollo_data.get("funding_total"),
         "keywords": list_from_unknown(apollo_data.get("keywords")),
         "alexa_ranking": apollo_data.get("alexa_ranking"),
@@ -1146,8 +923,8 @@ def build_profile(
         "tavily_queries": recent_news.get("queries") or [],
         "domain": domain,
         "primary_contact": primary_contact,
-        "additional_contacts": additional_contacts[:2],
-        "data_sources": sources,
+        "data_confidence": data_confidence,
+        "data_sources": data_sources,
         "apollo_credits_used": apollo_credits_used,
         "prospeo_credits_used": prospeo_credits_used,
         "tavily_credits_used": tavily_credits_used,
@@ -1159,24 +936,32 @@ def build_profile(
 async def save_enrichment(db: Any, lead: Lead, profile: dict[str, Any]) -> None:
     now = datetime.now(UTC)
     lead.company_name = clean_string(profile.get("company_name")) or lead.company_name
-    lead.company_size = clean_string(profile.get("company_size")) or lead.company_size
-    lead.industry = clean_string(profile.get("industry")) or lead.industry
-    lead.country = clean_string(profile.get("country")) or lead.country
+    lead.company_size = clean_string(profile.get("company_size"))
+    lead.industry = clean_string(profile.get("industry"))
+    lead.country = clean_string(profile.get("country"))
     lead.status = "ready"
     lead.updated_at = now
 
     primary_contact = profile.get("primary_contact")
+    previous_contact = lead.contact_email or lead.contact_name
     if isinstance(primary_contact, dict):
         contact_email, _ = normalize_email_value(primary_contact.get("email"))
-        lead.contact_name = clean_string(primary_contact.get("name")) or lead.contact_name
-        lead.contact_title = clean_string(primary_contact.get("title")) or lead.contact_title
-        lead.contact_email = contact_email or lead.contact_email
-        lead.contact_linkedin = clean_string(primary_contact.get("linkedin")) or lead.contact_linkedin
+        lead.contact_name = clean_string(primary_contact.get("name"))
+        lead.contact_title = clean_string(primary_contact.get("title"))
+        lead.contact_email = contact_email
+        lead.contact_linkedin = clean_string(primary_contact.get("linkedin"))
+    else:
+        lead.contact_name = None
+        lead.contact_title = None
+        lead.contact_email = None
+        lead.contact_linkedin = None
 
     lead_profile = await db.scalar(select(LeadProfile).where(LeadProfile.lead_id == lead.id))
     if lead_profile is None:
         lead_profile = LeadProfile(lead_id=lead.id)
         db.add(lead_profile)
+    if previous_contact and previous_contact != (lead.contact_email or lead.contact_name):
+        lead_profile.persona_profile = None
 
     lead_profile.raw_enrichment = profile
     lead_profile.tech_stack = profile.get("tech_stack") or []
@@ -1249,21 +1034,14 @@ async def research_lead(lead_id: str, user_id: str) -> dict:
                 raise ValueError("Lead has no domain or name to research")
 
             input_payload = {"domain": domain}
-            cache_key = f"lead_research:{domain}"
+            # Ignore entries made by the abandoned multi-contact implementation.
+            cache_key = f"lead_research:v2:{domain}"
             logger.info("[Lead Researcher] Starting: %s", domain)
 
             cached_profile = await load_cached_profile(cache_key)
             if cached_profile is not None:
                 logger.info("[Lead Researcher] Cache hit for %s - skipping all API calls", domain)
-                profile = cached_profile
-                if needs_ai_refresh(cached_profile):
-                    ai_data, ai_tokens = await enrich_with_ai(
-                        domain,
-                        empty_apollo_data(),
-                        cached_profile=cached_profile,
-                    )
-                    profile = merge_cached_profile(domain, cached_profile, ai_data)
-                await save_enrichment(db, lead, profile)
+                await save_enrichment(db, lead, cached_profile)
                 await record_agent_run(
                     db,
                     user_uuid,
@@ -1271,67 +1049,32 @@ async def research_lead(lead_id: str, user_id: str) -> dict:
                     "completed",
                     started_at,
                     input_payload,
-                    agent_output(profile, cache_hit=True),
-                    tokens_used=ai_tokens,
+                    agent_output(cached_profile, cache_hit=True),
+                    tokens_used=0,
                 )
                 await db.commit()
-                return profile
+                return cached_profile
 
-            logger.info("[Lead Researcher] Cache miss - calling Apollo")
-            apollo_data, apollo_used, org_credits = await enrich_company_with_apollo(
+            apollo_data, apollo_used, apollo_credits_used = await enrich_company_with_apollo(domain)
+            primary_contact, prospeo_used, prospeo_credits_used = await find_contact_with_prospeo(domain)
+
+            company_for_search = first_present(apollo_data.get("name"), lead.company_name, domain)
+            recent_news, tavily_used, tavily_credits_used = await search_recent_company_signals(
+                clean_string(company_for_search),
                 domain,
-                clean_string(lead.company_name),
             )
-            apollo_credits_used = org_credits
-
-            primary_contact = None
-            additional_contacts: list[dict[str, Any]] = []
-            contacts_used = False
-            prospeo_used = False
-            prospeo_credits_used = 0
-            if apollo_data.get("org_id"):
-                primary_contact, additional_contacts, contacts_used, people_credits = await find_contacts_with_apollo(
-                    domain,
-                    clean_string(apollo_data.get("org_id")),
-                )
-                apollo_credits_used += people_credits
-            else:
-                logger.info("[Lead Researcher] Apollo contacts skipped: no organization id")
 
             clearbit_data: dict[str, Any] = {}
             clearbit_used = False
             if not apollo_data.get("name"):
                 clearbit_data, clearbit_used = await enrich_company_with_clearbit(domain)
 
-            company_for_search = first_present(
-                apollo_data.get("name"),
-                clearbit_data.get("name"),
-                lead.company_name,
-                domain,
+            ai_data, ai_tokens = await enrich_with_ai(
+                domain, apollo_data, recent_news, clearbit_data, primary_contact
             )
-            if primary_contact is None or not primary_contact.get("email"):
-                (
-                    prospeo_primary_contact,
-                    prospeo_additional_contacts,
-                    prospeo_used,
-                    prospeo_credits_used,
-                ) = await find_contacts_with_prospeo(
-                    domain,
-                    clean_string(company_for_search),
-                )
-                if prospeo_primary_contact is not None:
-                    primary_contact = prospeo_primary_contact
-                    additional_contacts = prospeo_additional_contacts
-
-            recent_news, tavily_used, tavily_credits_used = await search_recent_company_signals(
-                clean_string(company_for_search),
-                domain,
-            )
-
-            ai_data, ai_tokens = await enrich_with_ai(domain, apollo_data, recent_news)
 
             data_sources: list[str] = []
-            if apollo_used or contacts_used:
+            if apollo_used:
                 data_sources.append("apollo")
             if prospeo_used:
                 data_sources.append("prospeo")
@@ -1352,16 +1095,12 @@ async def research_lead(lead_id: str, user_id: str) -> dict:
                 recent_news,
                 ai_data,
                 primary_contact,
-                additional_contacts,
                 data_sources,
                 apollo_credits_used,
                 prospeo_credits_used,
                 tavily_credits_used,
             )
             await save_enrichment(db, lead, profile)
-            if apollo_credits_used > 0 or prospeo_credits_used > 0 or tavily_credits_used > 0:
-                await cache_profile(cache_key, profile)
-
             await record_agent_run(
                 db,
                 user_uuid,
@@ -1373,6 +1112,7 @@ async def research_lead(lead_id: str, user_id: str) -> dict:
                 tokens_used=ai_tokens,
             )
             await db.commit()
+            await cache_profile(cache_key, profile)
             logger.info(
                 "[Lead Researcher] Done in %.1fs - %s Apollo, %s Prospeo, %s Tavily credits used",
                 perf_counter() - started_at,

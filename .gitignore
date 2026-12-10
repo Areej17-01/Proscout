@@ -48,3 +48,8 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+
+# Unused logo drafts
+docs/assets/logo.svg
+docs/assets/logo-duck-binoculars.svg
+docs/assets/logo-duck-scope.svg

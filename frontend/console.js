@@ -65,6 +65,12 @@ function setSection(name) {
   if (sectionName === "agents") {
     AgentsDashboard.init();
   }
+  if (sectionName === "messages") {
+    MessagesPage.load();
+  }
+  if (sectionName === "settings") {
+    EmailState.load();
+  }
 }
 
 function setApiStatus(state, text) {
@@ -1724,6 +1730,7 @@ const Leads = {
     this.selectedAgentRuns = await this.fetchAgentRuns(lead.id);
     this.renderPanel();
     this.setPanelTab("overview");
+    LeadMessages.open(this.selectedLead);
 
     const overlay = $("#leadPanelOverlay");
     const panel = $("#leadDetailPanel");
@@ -2023,8 +2030,7 @@ const Leads = {
         <section class="panel-section">
           <h3>Contact</h3>
           <div class="contact-empty">
-            <strong>No verified contact found</strong>
-            <span>Apollo and Prospeo did not return a usable decision maker for this domain.</span>
+            <strong>No contact found via Prospeo</strong>
           </div>
         </section>
       `;
@@ -2047,14 +2053,7 @@ const Leads = {
               ? `<a href="${escapeHtml(linkedinUrl)}" target="_blank" rel="noopener">${iconSvg("external")} View Profile</a>`
               : ""
           }
-          <div class="contact-pill-row">
-            ${contact.source ? `<span>${escapeHtml(this.formatContactSource(contact.source))}</span>` : ""}
-            ${contact.email_status ? `<span>${escapeHtml(contact.email_status)}</span>` : ""}
-            ${contact.verification_method ? `<span>${escapeHtml(contact.verification_method)}</span>` : ""}
-            ${contact.email_mx_provider ? `<span>${escapeHtml(contact.email_mx_provider)}</span>` : ""}
-            ${contact.seniority ? `<span>${escapeHtml(contact.seniority)}</span>` : ""}
-            ${contact.department ? `<span>${escapeHtml(contact.department)}</span>` : ""}
-          </div>
+          ${contact.verification_status ? `<span class="contact-verification">${escapeHtml(contact.verification_status)}</span>` : ""}
         </div>
       </section>
     `;
@@ -2671,6 +2670,1018 @@ const Leads = {
   },
 };
 
+// ---------------------------------------------------------------- Email sending
+
+const SENT_MESSAGE_STATUSES = ["sent", "delivered", "opened", "clicked", "replied", "bounced"];
+
+function isSentMessage(message) {
+  return SENT_MESSAGE_STATUSES.includes(message?.status);
+}
+
+function messageStatusPill(message) {
+  if (isSentMessage(message)) return '<span class="msg-status sent">Sent</span>';
+  if (message?.status === "cancelled") return '<span class="msg-status cancelled">Cancelled</span>';
+  if (message?.status === "approved") {
+    return `<span class="msg-status approved">${Number(message.step || 0) >= 1 ? "Approved" : "Selected"}</span>`;
+  }
+  return '<span class="msg-status draft">Draft</span>';
+}
+
+function messageStepLabel(message) {
+  const step = Number(message?.step || 0);
+  return step >= 1 ? `Follow-up ${step}` : "Initial";
+}
+
+const EmailState = {
+  status: null,
+
+  async load() {
+    try {
+      this.status = await apiFetch("/email/status", { method: "GET" });
+    } catch {
+      this.status = null;
+    }
+    if (this.status?.configured) {
+      window.markIntegrationConnected("gmail");
+      const label = document.querySelector('[data-integration="gmail"] strong');
+      if (label) label.textContent = "Email";
+    }
+    EmailSettings.render();
+    return this.status;
+  },
+};
+
+const EmailSettings = {
+  render() {
+    const card = $("#emailSettingsCard");
+    if (!card) return;
+    const status = EmailState.status;
+    if (!status) {
+      card.innerHTML = '<p class="email-settings-muted">Email status unavailable. Is the API running?</p>';
+      return;
+    }
+    const isLive = status.mode === "live";
+    const used = Number(status.sent_today || 0);
+    const limit = Number(status.daily_limit || 0);
+    const percent = limit ? Math.min(100, (used / limit) * 100) : 100;
+    const blockers = status.live_blockers || [];
+    card.innerHTML = `
+      <div class="email-settings-head">
+        <strong>Email</strong>
+        <span class="email-mode-badge ${isLive ? "live" : "test"}">${isLive ? "LIVE" : "TEST"}</span>
+        <small>via Resend</small>
+      </div>
+      ${
+        status.configured
+          ? ""
+          : '<p class="email-settings-warn">Not configured: add RESEND_API_KEY to .env</p>'
+      }
+      <div class="email-settings-row"><span>From</span><strong>${escapeHtml(status.from || "Not set")}</strong></div>
+      <div class="email-settings-usage">
+        <div class="email-settings-row"><span>Sent today</span><strong>${escapeHtml(used)} / ${escapeHtml(limit)}</strong></div>
+        <div class="progress-bar" aria-hidden="true"><span style="width:${percent}%"></span></div>
+      </div>
+      ${
+        isLive
+          ? ""
+          : `<p class="email-settings-line">Test mode: all emails go to ${escapeHtml(status.test_recipient || "TEST_EMAIL_RECIPIENT (not set)")}</p>`
+      }
+      ${
+        blockers.length
+          ? `<div class="email-settings-blockers"><span>Live mode blockers</span><ul>${blockers
+              .map((item) => `<li>${escapeHtml(item)}</li>`)
+              .join("")}</ul></div>`
+          : ""
+      }
+      <small class="email-settings-muted">Read-only. Change these in .env and restart the server.</small>
+    `;
+  },
+};
+
+const LeadMessages = {
+  items: [],
+  leadId: null,
+  generating: false,
+  editingId: null,
+  pendingSend: null,
+  initialized: false,
+
+  get lead() {
+    return Leads.selectedLead;
+  },
+
+  async open(lead) {
+    this.leadId = lead?.id || null;
+    this.items = [];
+    this.editingId = null;
+    this.render(true);
+    await Promise.all([
+      this.load(),
+      EmailState.status ? null : EmailState.load(),
+      LeadSequence.load(this.leadId),
+    ]);
+    this.render();
+  },
+
+  async load() {
+    if (!this.leadId) return;
+    const leadId = this.leadId;
+    try {
+      const items = await apiFetch(`/leads/${leadId}/messages`, { method: "GET" });
+      if (leadId === this.leadId) this.items = items || [];
+    } catch (error) {
+      this.items = [];
+      showToast(error.message, null, { error: true });
+    }
+  },
+
+  render(loading = false) {
+    const panel = $("#leadTabMessages");
+    if (!panel) return;
+    if (loading) {
+      panel.innerHTML = '<div class="panel-empty">Loading messages...</div>';
+      return;
+    }
+    const lead = this.lead;
+    const hasContact = Boolean(lead?.contact_name);
+    const initial = this.items.filter((m) => Number(m.step || 0) === 0);
+    const label = this.generating
+      ? '<span class="btn-spinner"></span>Writing drafts'
+      : initial.some((m) => !isSentMessage(m))
+        ? "Regenerate drafts"
+        : "Write 3 email drafts";
+    const toolbar = `
+      <div class="msg-toolbar">
+        <span>Email drafts</span>
+        <button class="btn-outline" type="button" data-msg-action="generate" ${hasContact && !this.generating ? "" : "disabled"}>${label}</button>
+      </div>
+      ${hasContact ? "" : '<p class="msg-hint">Research this lead to find a contact before writing emails.</p>'}
+    `;
+    const list = initial.length
+      ? `<div class="msg-list">${initial.map((m) => this.cardTemplate(m)).join("")}</div>`
+      : '<div class="panel-empty">No messages yet</div>';
+    panel.innerHTML = toolbar + list + '<div id="leadSequenceSection"></div>';
+    LeadSequence.render();
+  },
+
+  cardTemplate(message) {
+    const id = escapeHtml(message.id);
+    const sent = isSentMessage(message);
+    const variant = message.variant ? `Variant ${escapeHtml(message.variant)}` : "Email";
+    if (this.editingId === message.id && !sent) {
+      return `
+        <article class="msg-card is-editing" data-message-id="${id}">
+          <div class="msg-card-head"><span class="msg-variant">${variant}</span>${messageStatusPill(message)}</div>
+          <input class="msg-edit-subject" type="text" value="${escapeHtml(message.subject || "")}" aria-label="Subject" />
+          <textarea class="msg-edit-body" rows="9" aria-label="Body">${escapeHtml(message.body || "")}</textarea>
+          <div class="msg-actions">
+            <button class="btn-filled" type="button" data-msg-action="save-edit" data-id="${id}">Save</button>
+            <button class="btn-ghost" type="button" data-msg-action="cancel-edit" data-id="${id}">Cancel</button>
+          </div>
+        </article>
+      `;
+    }
+
+    let actions = "";
+    if (sent) {
+      actions = `<p class="msg-sent-line">Sent ${escapeHtml(Leads.timeAgo(message.sent_at))} to ${escapeHtml(message.sent_to || "")}</p>`;
+    } else if (message.status === "approved") {
+      const configured = EmailState.status ? EmailState.status.configured : true;
+      const sendButton =
+        message.channel === "email"
+          ? `<button class="btn-send-email" type="button" data-msg-action="send" data-id="${id}" ${configured ? "" : "disabled"}>Send email &rarr;</button>
+             ${configured ? "" : '<small class="msg-hint">Add RESEND_API_KEY to .env</small>'}`
+          : "";
+      actions = `
+        <span class="msg-status approved">Selected</span>
+        ${sendButton}
+        <button class="btn-ghost" type="button" data-msg-action="edit" data-id="${id}">Edit</button>
+      `;
+    } else {
+      actions = `
+        <button class="btn-outline" type="button" data-msg-action="select" data-id="${id}">Select</button>
+        <button class="btn-ghost" type="button" data-msg-action="edit" data-id="${id}">Edit</button>
+        <button class="btn-ghost" type="button" data-msg-action="delete" data-id="${id}">Delete</button>
+      `;
+    }
+    const error =
+      !sent && message.send_error
+        ? `<p class="msg-error">Last send failed: ${escapeHtml(message.send_error)}</p>`
+        : "";
+    return `
+      <article class="msg-card ${sent ? "is-sent" : ""}" data-message-id="${id}">
+        <div class="msg-card-head"><span class="msg-variant">${variant}</span>${messageStatusPill(message)}</div>
+        <strong class="msg-subject">${escapeHtml(message.subject || "(no subject)")}</strong>
+        <p class="msg-body">${escapeHtml(message.body || "")}</p>
+        ${error}
+        <div class="msg-actions">${actions}</div>
+      </article>
+    `;
+  },
+
+  replaceItem(updated) {
+    this.items = this.items.map((m) => (m.id === updated.id ? updated : m));
+  },
+
+  async generate() {
+    const lead = this.lead;
+    if (!lead || this.generating) return;
+    this.generating = true;
+    this.render();
+    try {
+      await apiFetch(`/leads/${lead.id}/messages/generate`, { method: "POST" });
+      await this.load();
+      showToast("3 email drafts written");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.generating = false;
+      this.render();
+    }
+  },
+
+  async select(id) {
+    try {
+      const updated = await apiFetch(`/messages/${id}/select`, { method: "POST" });
+      this.items = this.items.map((m) =>
+        m.id === updated.id ? updated : m.status === "approved" && m.channel === updated.channel ? { ...m, status: "draft" } : m,
+      );
+      this.render();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+  },
+
+  async saveEdit(id) {
+    const card = document.querySelector(`.msg-card[data-message-id="${CSS.escape(id)}"]`);
+    const subject = card?.querySelector(".msg-edit-subject")?.value ?? "";
+    const body = card?.querySelector(".msg-edit-body")?.value ?? "";
+    if (!body.trim()) {
+      showToast("Body cannot be empty", null, { error: true });
+      return;
+    }
+    try {
+      const updated = await apiFetch(`/messages/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ subject, body }),
+      });
+      this.replaceItem(updated);
+      this.editingId = null;
+      this.render();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+  },
+
+  async remove(id) {
+    if (!window.confirm("Delete this draft?")) return;
+    try {
+      await apiFetch(`/messages/${id}`, { method: "DELETE" });
+      this.items = this.items.filter((m) => m.id !== id);
+      this.render();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+  },
+
+  async openSend(id) {
+    const message = this.items.find((m) => m.id === id);
+    if (!message || !this.lead) return;
+    await this.openSendFor(message, this.lead);
+  },
+
+  // Feature 8 send-confirm modal for any approved message (initial or follow-up).
+  async openSendFor(message, lead) {
+    if (!message || !lead) return;
+    this.pendingSend = message;
+    const status = (await EmailState.load()) || {};
+    const isLive = status.mode === "live";
+    const leadEmail = lead.contact_email || "(no email)";
+
+    const banner = $("#sendEmailBanner");
+    banner.className = `send-banner ${isLive ? "live" : "test"}`;
+    banner.textContent = isLive
+      ? `LIVE: this will email ${leadEmail}`
+      : `TEST MODE: this will be delivered to ${status.test_recipient || "TEST_EMAIL_RECIPIENT (not set)"}, not to ${leadEmail}`;
+
+    const body = message.body || "";
+    $("#sendEmailMeta").innerHTML = `
+      <div><dt>From</dt><dd>${escapeHtml(status.from || "Not set")}</dd></div>
+      <div><dt>To</dt><dd>${escapeHtml(leadEmail)}</dd></div>
+      <div><dt>Subject</dt><dd>${escapeHtml(message.subject || "(no subject)")}</dd></div>
+    `;
+    $("#sendEmailPreview").textContent = body.length > 300 ? `${body.slice(0, 300)}...` : body;
+    $("#sendEmailUsage").textContent = `${status.sent_today ?? 0} of ${status.daily_limit ?? 0} sent today`;
+
+    const button = $("#btnConfirmSendEmail");
+    button.disabled = false;
+    button.textContent = "Send now";
+    $("#sendEmailModal")?.removeAttribute("hidden");
+  },
+
+  closeSend() {
+    $("#sendEmailModal")?.setAttribute("hidden", "");
+    this.pendingSend = null;
+  },
+
+  async confirmSend() {
+    const message = this.pendingSend;
+    const button = $("#btnConfirmSendEmail");
+    if (!message || button.disabled) return;
+    button.disabled = true;
+    button.innerHTML = '<span class="btn-spinner"></span>Sending';
+    try {
+      const result = await apiFetch(`/messages/${message.id}/send`, { method: "POST" });
+      this.closeSend();
+      showToast(`Sent (${result.mode} mode) to ${result.sent_to}`);
+      this.replaceItem(result.message);
+      FollowupQueue.afterAction();
+      this.editingId = null;
+      this.render();
+      EmailState.load();
+      Leads.load();
+      try {
+        const lead = await apiFetch(`/leads/${message.lead_id}`, { method: "GET" });
+        if (Leads.selectedLead?.id === lead.id) {
+          Leads.selectedLead = { ...Leads.selectedLead, ...lead };
+          $("#leadPanelStatus").innerHTML = Leads.statusPill(lead.status);
+        }
+      } catch {
+        // The panel header refreshes on next open.
+      }
+    } catch (error) {
+      this.closeSend();
+      showToast(error.message, null, { error: true });
+      await this.load();
+      this.render();
+    }
+  },
+
+  init() {
+    if (this.initialized) return;
+    $("#leadTabMessages")?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-msg-action]");
+      if (!button || button.disabled) return;
+      const id = button.dataset.id;
+      const action = button.dataset.msgAction;
+      if (action === "generate") this.generate();
+      if (action === "select") this.select(id);
+      if (action === "delete") this.remove(id);
+      if (action === "send") this.openSend(id);
+      if (action === "save-edit") this.saveEdit(id);
+      if (action === "edit") {
+        this.editingId = id;
+        this.render();
+      }
+      if (action === "cancel-edit") {
+        this.editingId = null;
+        this.render();
+      }
+    });
+    $("#leadTabMessages")?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-seq-action]");
+      if (!button || button.disabled) return;
+      LeadSequence.handleAction(button.dataset.seqAction, button.dataset.id, button);
+    });
+    $("#leadTabMessages")?.addEventListener("change", (event) => {
+      if (event.target.matches("[data-seq-outcome]")) LeadSequence.markOutcome(event.target);
+    });
+    $("#btnConfirmSendEmail")?.addEventListener("click", () => this.confirmSend());
+    $("#btnCancelSendEmail")?.addEventListener("click", () => this.closeSend());
+    $("#btnCloseSendEmail")?.addEventListener("click", () => this.closeSend());
+    $("#sendEmailModal")?.addEventListener("click", (event) => {
+      if (event.target === event.currentTarget) this.closeSend();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      if (!$("#sendEmailModal")?.hidden) this.closeSend();
+      else FollowupReview.close();
+    });
+    this.initialized = true;
+  },
+};
+
+const MessagesPage = {
+  items: [],
+  initialized: false,
+
+  async load() {
+    this.init();
+    FollowupQueue.load();
+    try {
+      const data = await apiFetch("/messages", { method: "GET" });
+      this.items = data.items || [];
+    } catch (error) {
+      this.items = [];
+      showToast(`Failed to load messages: ${error.message}`, null, { error: true });
+    }
+    this.render();
+  },
+
+  render() {
+    const container = $("#messagesList");
+    if (!container) return;
+    if (!this.items.length) {
+      container.innerHTML = `
+        <div class="empty-state page-empty">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+          <strong>No messages yet</strong>
+          <span>Outreach sent to leads will appear here across email and WhatsApp.</span>
+        </div>
+      `;
+      return;
+    }
+    container.innerHTML = `
+      <div class="campaign-table-wrap">
+        <table class="campaign-table messages-table">
+          <thead>
+            <tr><th>Lead</th><th>Step</th><th>Subject</th><th>Status</th><th>Date</th><th>Actions</th></tr>
+          </thead>
+          <tbody>
+            ${this.items
+              .map((m) => {
+                const sent = isSentMessage(m);
+                const when = sent ? m.sent_at : m.created_at;
+                const detail = sent && m.sent_to ? `<small>to ${escapeHtml(m.sent_to)}</small>` : "";
+                return `
+                  <tr>
+                    <td><b>${escapeHtml(m.company_name || "Lead")}</b><small>${escapeHtml(m.contact_name || m.contact_email || "")}</small></td>
+                    <td><span class="msg-step-label">${escapeHtml(messageStepLabel(m))}</span></td>
+                    <td>${escapeHtml(truncate(m.subject || "(no subject)", 70))}${m.variant && Number(m.step || 0) === 0 ? `<small>Variant ${escapeHtml(m.variant)}</small>` : ""}</td>
+                    <td>${messageStatusPill(m)}${detail}</td>
+                    <td>${escapeHtml(Leads.timeAgo(when))}</td>
+                    <td>${
+                      sent || m.status === "cancelled" || Number(m.step || 0) >= 1
+                        ? ""
+                        : `<button class="icon-button delete" type="button" data-message-delete="${escapeHtml(m.id)}" aria-label="Delete message">${iconSvg("delete")}</button>`
+                    }</td>
+                  </tr>
+                `;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  },
+
+  async remove(id) {
+    if (!window.confirm("Delete this message?")) return;
+    try {
+      await apiFetch(`/messages/${id}`, { method: "DELETE" });
+      this.items = this.items.filter((m) => m.id !== id);
+      this.render();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+  },
+
+  init() {
+    if (this.initialized) return;
+    $("#messagesList")?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-message-delete]");
+      if (button) this.remove(button.dataset.messageDelete);
+    });
+    this.initialized = true;
+  },
+};
+
+// ---------------------------------------------------------- Follow-up sequences
+
+const SEQUENCE_STATE_LABELS = {
+  sent: "Sent",
+  draft_ready: "Draft ready",
+  due: "Due",
+  scheduled: "Scheduled",
+  cancelled: "Cancelled",
+};
+
+function formatShortDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return `${day}, ${time}`;
+}
+
+function countWords(text) {
+  return String(text || "").split(/\s+/).filter(Boolean).length;
+}
+
+const SequenceConfig = {
+  value: null,
+
+  async get() {
+    if (this.value) return this.value;
+    try {
+      this.value = await apiFetch("/sequences/config", { method: "GET" });
+    } catch {
+      return { enabled: false, schedule_days: [], dev_mode: false };
+    }
+    return this.value;
+  },
+};
+
+const LeadSequence = {
+  leadId: null,
+  data: null,
+  config: null,
+  busy: false,
+
+  async load(leadId) {
+    this.leadId = leadId || null;
+    this.data = null;
+    if (!leadId) return;
+    try {
+      const [data, config] = await Promise.all([
+        apiFetch(`/leads/${leadId}/sequence`, { method: "GET" }),
+        SequenceConfig.get(),
+      ]);
+      if (leadId === this.leadId) {
+        this.data = data;
+        this.config = config;
+      }
+    } catch {
+      this.data = null;
+    }
+  },
+
+  async reload() {
+    if (!this.leadId) return;
+    await this.load(this.leadId);
+    this.render();
+  },
+
+  statusText(sequence) {
+    if (sequence.status === "awaiting_approval") return "Waiting for your approval";
+    if (sequence.status === "active") return "Running";
+    if (sequence.status === "completed") return "Completed";
+    return `Stopped: ${String(sequence.stop_reason || "manual").replace(/_/g, " ")}`;
+  },
+
+  render() {
+    const container = $("#leadSequenceSection");
+    if (!container) return;
+    const sequence = this.data?.sequence;
+    if (!sequence) {
+      container.innerHTML = `
+        <div class="seq-section">
+          <div class="msg-toolbar"><span>Sequence</span></div>
+          <p class="msg-hint">Follow-ups start automatically (as drafts for your approval) after the first email is sent.</p>
+        </div>
+      `;
+      return;
+    }
+    const isOpen = ["active", "awaiting_approval"].includes(sequence.status);
+    const id = escapeHtml(sequence.id);
+    const controls = isOpen
+      ? `
+        <div class="seq-controls">
+          <select class="seq-outcome" data-seq-outcome aria-label="Mark outcome">
+            <option value="">Mark outcome...</option>
+            <option value="replied">Replied</option>
+            <option value="meeting_booked">Meeting booked</option>
+            <option value="lost">Not interested</option>
+          </select>
+          <button class="btn-ghost" type="button" data-seq-action="stop" data-id="${id}">Stop sequence</button>
+          ${
+            this.config?.dev_mode
+              ? `<button class="seq-dev-link" type="button" data-seq-action="make-due" data-id="${id}">Make next step due now</button>`
+              : ""
+          }
+        </div>
+      `
+      : "";
+    const steps = (this.data.steps || [])
+      .map((step) => {
+        let date = "";
+        if (step.state === "sent") date = `Sent ${formatShortDate(step.sent_at)}`;
+        else if (step.state !== "cancelled" && step.due_at) date = `Due ${formatShortDate(step.due_at)}`;
+        const review =
+          step.state === "draft_ready" && step.message_id
+            ? `<button class="btn-outline seq-review" type="button" data-seq-action="review" data-id="${escapeHtml(step.message_id)}">Review draft</button>`
+            : "";
+        return `
+          <li class="seq-step is-${escapeHtml(step.state)}">
+            <span class="seq-dot" aria-hidden="true"></span>
+            <div class="seq-step-main">
+              <div class="seq-step-head">
+                <strong>${escapeHtml(step.label)}</strong>
+                <span class="seq-chip ${escapeHtml(step.state)}">${escapeHtml(SEQUENCE_STATE_LABELS[step.state] || step.state)}</span>
+              </div>
+              ${date ? `<small>${escapeHtml(date)}</small>` : ""}
+              ${review}
+            </div>
+          </li>
+        `;
+      })
+      .join("");
+    container.innerHTML = `
+      <div class="seq-section">
+        <div class="msg-toolbar"><span>Sequence</span><small class="seq-status">${escapeHtml(this.statusText(sequence))}</small></div>
+        ${controls}
+        <ol class="seq-timeline">${steps}</ol>
+      </div>
+    `;
+  },
+
+  async handleAction(action, id, button) {
+    if (this.busy) return;
+    if (action === "review") {
+      FollowupReview.openById(id);
+      return;
+    }
+    if (action === "stop") {
+      if (!window.confirm("Stop this sequence? Pending follow-up drafts will be cancelled.")) return;
+      await this.run(() => apiFetch(`/sequences/${id}/stop`, { method: "POST" }), "Sequence stopped");
+    }
+    if (action === "make-due") {
+      if (button) button.innerHTML = '<span class="btn-spinner"></span>Running scheduler';
+      await this.run(
+        () => apiFetch(`/sequences/${id}/make-due`, { method: "POST" }),
+        null,
+        (result) => {
+          const c = result?.counts || {};
+          const text = `Scheduler ran: drafted ${c.drafted || 0}, stopped ${c.stopped || 0}, skipped ${c.skipped || 0}`;
+          showToast(c.failed ? `${text}, failed ${c.failed} (see Agents)` : text, null, c.failed ? { error: true } : {});
+        },
+      );
+    }
+  },
+
+  async markOutcome(select) {
+    const outcome = select.value;
+    if (!outcome) return;
+    const label = select.options[select.selectedIndex].text;
+    if (!window.confirm(`Mark this lead as "${label}"? The sequence stops and pending follow-ups are cancelled.`)) {
+      select.value = "";
+      return;
+    }
+    const leadId = this.leadId;
+    await this.run(
+      () => apiFetch(`/leads/${leadId}/outcome`, { method: "POST", body: JSON.stringify({ outcome }) }),
+      `Marked as ${label}`,
+    );
+    try {
+      const lead = await apiFetch(`/leads/${leadId}`, { method: "GET" });
+      if (Leads.selectedLead?.id === lead.id) {
+        Leads.selectedLead = { ...Leads.selectedLead, ...lead };
+        $("#leadPanelStatus").innerHTML = Leads.statusPill(lead.status);
+      }
+    } catch {
+      // The panel header refreshes on next open.
+    }
+    Leads.load();
+  },
+
+  async run(request, successText, onResult) {
+    this.busy = true;
+    $$("#leadSequenceSection button, #leadSequenceSection select").forEach((el) => {
+      el.disabled = true;
+    });
+    try {
+      const result = await request();
+      if (successText) showToast(successText);
+      if (onResult) onResult(result);
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.busy = false;
+      await FollowupQueue.afterAction();
+    }
+  },
+};
+
+const FollowupQueue = {
+  items: [],
+  timer: null,
+  initialized: false,
+
+  async load() {
+    try {
+      this.items = (await apiFetch("/followups", { method: "GET" })) || [];
+    } catch {
+      return;
+    }
+    this.render();
+    this.renderBadge();
+  },
+
+  // Refresh everything a follow-up action can change.
+  async afterAction() {
+    const messagesActive = $("#section-messages")?.classList.contains("is-active");
+    await Promise.all([messagesActive ? MessagesPage.load() : this.load(), LeadSequence.reload()]);
+  },
+
+  renderBadge() {
+    const badge = $("#followupNavBadge");
+    if (!badge) return;
+    const count = this.items.length;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.hidden = count === 0;
+  },
+
+  stepText(item) {
+    return item.step >= item.steps_total
+      ? `Final follow-up (${item.step} of ${item.steps_total})`
+      : `Follow-up ${item.step} of ${item.steps_total}`;
+  },
+
+  render() {
+    const container = $("#followupQueue");
+    if (!container) return;
+    if (!this.items.length) {
+      container.hidden = true;
+      container.innerHTML = "";
+      return;
+    }
+    container.hidden = false;
+    container.innerHTML = `
+      <div class="followup-queue-card">
+        <div class="followup-queue-head">
+          <strong>Follow-ups waiting for approval (${this.items.length})</strong>
+          <small>Nothing is sent until you approve and confirm.</small>
+        </div>
+        <div class="followup-queue-list">${this.items.map((item) => this.rowTemplate(item)).join("")}</div>
+      </div>
+    `;
+  },
+
+  rowTemplate(item) {
+    const id = escapeHtml(item.message_id);
+    const who = [item.contact_name, item.company_name].filter(Boolean).join(" at ") || "Lead";
+    const flag =
+      item.quality_passed === false
+        ? `<span class="followup-flag" title="${escapeHtml((item.quality_issues || []).join("; "))}">Needs a look</span>`
+        : "";
+    const approved = item.status === "approved" ? '<span class="msg-status approved">Approved</span>' : "";
+    return `
+      <article class="followup-row">
+        <div class="followup-row-main">
+          <div class="followup-row-top">
+            <b>${escapeHtml(who)}</b>
+            <span class="followup-label">${escapeHtml(this.stepText(item))}</span>
+            ${approved}${flag}
+            <small>due ${escapeHtml(Leads.timeAgo(item.due_since))}</small>
+          </div>
+          <strong class="followup-subject">${escapeHtml(item.subject || "(no subject)")}</strong>
+          <p class="followup-preview">${escapeHtml(item.body || "")}</p>
+        </div>
+        <div class="followup-row-actions">
+          <button class="btn-ghost" type="button" data-followup-action="review" data-id="${id}">Review</button>
+          <button class="btn-filled" type="button" data-followup-action="approve" data-id="${id}">Approve &amp; send</button>
+          <button class="btn-ghost" type="button" data-followup-action="skip" data-id="${id}">Skip</button>
+        </div>
+      </article>
+    `;
+  },
+
+  find(id) {
+    return this.items.find((item) => item.message_id === id) || null;
+  },
+
+  async skip(id) {
+    if (!window.confirm("Skip this follow-up? The sequence moves on to the next step.")) return false;
+    try {
+      await apiFetch(`/messages/${id}/skip`, { method: "POST" });
+      showToast("Follow-up skipped");
+      return true;
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+      return false;
+    } finally {
+      await this.afterAction();
+    }
+  },
+
+  // Approve (optionally saving edits first), then hand off to the Feature 8 send-confirm modal.
+  async approveAndSend(item, edits = null) {
+    try {
+      if (edits) {
+        await apiFetch(`/messages/${item.message_id}`, { method: "PATCH", body: JSON.stringify(edits) });
+      }
+      const message = await apiFetch(`/messages/${item.message_id}/approve`, { method: "POST" });
+      await this.afterAction();
+      await LeadMessages.openSendFor(message, { id: item.lead_id, contact_email: item.contact_email });
+      return true;
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+      await this.afterAction();
+      return false;
+    }
+  },
+
+  init() {
+    if (this.initialized) return;
+    $("#followupQueue")?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-followup-action]");
+      if (!button || button.disabled) return;
+      const item = this.find(button.dataset.id);
+      if (!item) return;
+      const action = button.dataset.followupAction;
+      if (action === "review") FollowupReview.open(item);
+      if (action === "skip") this.skip(item.message_id);
+      if (action === "approve") {
+        button.disabled = true;
+        this.approveAndSend(item).finally(() => {
+          button.disabled = false;
+        });
+      }
+    });
+    this.load();
+    this.timer = window.setInterval(() => this.load(), 60000);
+    this.initialized = true;
+  },
+};
+
+const FollowupReview = {
+  item: null,
+  busy: false,
+  initialized: false,
+
+  async openById(id) {
+    let item = FollowupQueue.find(id);
+    if (!item) {
+      await FollowupQueue.load();
+      item = FollowupQueue.find(id);
+    }
+    if (!item) {
+      showToast("This draft is no longer waiting for approval", null, { error: true });
+      return;
+    }
+    this.open(item);
+  },
+
+  open(item) {
+    this.item = item;
+    const who = [item.contact_name, item.company_name].filter(Boolean).join(" at ") || "Lead";
+    $("#followupReviewTitle").textContent = `Review ${item.label}`;
+    $("#followupReviewSub").textContent = `${who} - ${FollowupQueue.stepText(item)}${
+      item.campaign_name ? ` - ${item.campaign_name}` : ""
+    }`;
+    $("#followupReviewSubject").value = item.subject || "";
+    $("#followupReviewBody").value = item.body || "";
+    this.renderQuality();
+    this.renderCounts();
+    const why = [
+      item.angle_used ? `<div><span>Angle used</span><p>${escapeHtml(item.angle_used)}</p></div>` : "",
+      item.why_this_works ? `<div><span>Why this works</span><p>${escapeHtml(item.why_this_works)}</p></div>` : "",
+    ].join("");
+    $("#followupReviewWhy").innerHTML = why;
+    this.setBusy(false);
+    $("#followupReviewModal")?.removeAttribute("hidden");
+  },
+
+  close() {
+    $("#followupReviewModal")?.setAttribute("hidden", "");
+    this.item = null;
+  },
+
+  renderQuality() {
+    const item = this.item;
+    const box = $("#followupReviewQuality");
+    if (!item || !box) return;
+    const issues = item.quality_issues || [];
+    const llmNote = item.quality_reviewed_by_llm === false
+      ? '<small>The AI tone review was unavailable for this draft; only the rule checks ran.</small>'
+      : "";
+    if (item.quality_passed === true) {
+      box.innerHTML = `<span class="followup-badge pass">Quality check passed</span>${llmNote}`;
+    } else if (item.quality_passed === false) {
+      box.innerHTML = `
+        <span class="followup-badge warn">Quality issues</span>
+        <ul>${issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>
+        ${llmNote}
+      `;
+    } else {
+      box.innerHTML = '<span class="followup-badge">Not reviewed</span>';
+    }
+  },
+
+  renderCounts() {
+    const item = this.item;
+    if (!item) return;
+    const words = countWords($("#followupReviewBody").value);
+    const chars = $("#followupReviewSubject").value.length;
+    const wordCount = $("#followupWordCount");
+    const subjectCount = $("#followupSubjectCount");
+    wordCount.textContent = `${words} / ${item.word_limit} words`;
+    wordCount.classList.toggle("is-over", words > item.word_limit);
+    subjectCount.textContent = `${chars} / ${item.subject_max_chars} chars`;
+    subjectCount.classList.toggle("is-over", chars > item.subject_max_chars);
+  },
+
+  edits() {
+    const subject = $("#followupReviewSubject").value.trim();
+    const body = $("#followupReviewBody").value.trim();
+    if (subject === (this.item.subject || "") && body === (this.item.body || "").trim()) return null;
+    return { subject, body };
+  },
+
+  setBusy(busy, button = null, label = "") {
+    this.busy = busy;
+    $$(".followup-review-footer button").forEach((el) => {
+      el.disabled = busy;
+    });
+    if (button && busy) {
+      button.dataset.label = button.innerHTML;
+      button.innerHTML = `<span class="btn-spinner"></span>${label}`;
+    }
+    if (!busy) {
+      $$(".followup-review-footer button").forEach((el) => {
+        if (el.dataset.label) {
+          el.innerHTML = el.dataset.label;
+          delete el.dataset.label;
+        }
+      });
+    }
+  },
+
+  async save() {
+    const edits = this.edits();
+    if (!edits) {
+      showToast("No changes to save");
+      return;
+    }
+    if (!edits.body) {
+      showToast("Body cannot be empty", null, { error: true });
+      return;
+    }
+    this.setBusy(true, $("#btnFollowupSave"), "Saving");
+    try {
+      const updated = await apiFetch(`/messages/${this.item.message_id}`, {
+        method: "PATCH",
+        body: JSON.stringify(edits),
+      });
+      this.item = { ...this.item, subject: updated.subject, body: updated.body };
+      showToast("Draft saved");
+      FollowupQueue.load();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.setBusy(false);
+    }
+  },
+
+  async regenerate() {
+    const item = this.item;
+    if (!item) return;
+    if (this.edits() && !window.confirm("Discard your edits and write a new draft?")) return;
+    this.setBusy(true, $("#btnFollowupRegenerate"), "Writing");
+    try {
+      const message = await apiFetch(`/messages/${item.message_id}/regenerate-followup`, { method: "POST" });
+      await FollowupQueue.afterAction();
+      const fresh = FollowupQueue.find(message.id);
+      if (fresh && this.item) this.open(fresh);
+      else this.setBusy(false);
+      showToast("New draft written");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+      this.setBusy(false);
+    }
+  },
+
+  async skip() {
+    const item = this.item;
+    if (!item) return;
+    this.setBusy(true);
+    const skipped = await FollowupQueue.skip(item.message_id);
+    this.setBusy(false);
+    if (skipped) this.close();
+  },
+
+  async approve() {
+    const item = this.item;
+    if (!item) return;
+    const edits = this.edits();
+    if (edits && !edits.body) {
+      showToast("Body cannot be empty", null, { error: true });
+      return;
+    }
+    this.setBusy(true, $("#btnFollowupApprove"), "Approving");
+    const fresh = { ...item, ...(edits || {}) };
+    this.close();
+    await FollowupQueue.approveAndSend(fresh, edits);
+    this.setBusy(false);
+  },
+
+  init() {
+    if (this.initialized) return;
+    $("#followupReviewBody")?.addEventListener("input", () => this.renderCounts());
+    $("#followupReviewSubject")?.addEventListener("input", () => this.renderCounts());
+    $("#btnFollowupSave")?.addEventListener("click", () => this.save());
+    $("#btnFollowupRegenerate")?.addEventListener("click", () => this.regenerate());
+    $("#btnFollowupSkip")?.addEventListener("click", () => this.skip());
+    $("#btnFollowupApprove")?.addEventListener("click", () => this.approve());
+    $("#btnCloseFollowupReview")?.addEventListener("click", () => this.close());
+    $("#followupReviewModal")?.addEventListener("click", (event) => {
+      if (event.target === event.currentTarget) this.close();
+    });
+    this.initialized = true;
+  },
+};
+
 function wireNavigation() {
   $$("[data-section]").forEach((link) => {
     link.addEventListener("click", (event) => {
@@ -2694,6 +3705,10 @@ function bootConsole() {
   wireNavigation();
   wireSettings();
   updateChecklist();
+  LeadMessages.init();
+  FollowupReview.init();
+  FollowupQueue.init();
+  EmailState.load();
   checkApiHealth();
   window.setInterval(checkApiHealth, 30000);
 }
