@@ -1,158 +1,420 @@
+<div align="center">
+
+<img src="docs/assets/logo-cat-peek.svg" alt="Proscout logo" width="140"/>
+
 # Proscout
 
-> Autonomous multi-agent GTM intelligence system.
-> Signal to closed deal. No human required.
+### Turn buyer movement into booked conversations.
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-async-green)
-![LangGraph](https://img.shields.io/badge/LangGraph-orchestration-purple)
+**Open-source AI sales research and outreach.**
+Proscout researches every lead, profiles the decision maker, and writes evidence-backed outreach
+that reads like it came from your best rep, then sends it safely from your own stack.
+
+<br/>
+
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-cache-DC382D?logo=redis&logoColor=white)
+![Clerk](https://img.shields.io/badge/Auth-Clerk-6C47FF?logo=clerk&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-black)
 
-Proscout is an open-source multi-agent AI system for outbound sales automation. It detects buying signals, researches and enriches leads, builds psychographic personas, writes personalized multi-channel outreach, executes follow-ups across email and WhatsApp, logs activity to HubSpot, and learns from every outcome.
+[Features](#features) · [How it works](#how-it-works) · [Quickstart](#quickstart) · [API](#api-reference) · [Configuration](#configuration) · [Roadmap](#roadmap)
 
-This is a scaffolded boilerplate. The API, package layout, data models, worker entrypoints, integration adapters, and docs are ready for implementation.
+</div>
 
-## Frontend
+---
 
-Proscout includes an animated authentication gate plus a protected command-center UI with the tagline "Turn buyer movement into booked conversations." Signed-out users see sign-in/sign-up first; signed-in users enter the console with Dashboard, Signals, Agents, Outreach, Memory, and Settings.
+## Why Proscout
 
-Open it through FastAPI:
+Outbound teams spend 20–40 minutes researching each prospect, then send emails that still sound generic.
+AI SDR tools promise to fix this, but they're closed, expensive, and known for **inventing personalization**.
 
-```text
-http://localhost:8000/app
+Proscout takes a different approach:
+
+| | Typical AI SDR | **Proscout** |
+|---|---|---|
+| **Source code** | Closed | **Open source (MIT)** and self-hostable |
+| **Data ownership** | Lives in the vendor's cloud | **Your database, your API keys** |
+| **Personalization** | Opaque, often hallucinated | **Grounded in live data, with every inference labeled** |
+| **Sending** | Fire-and-forget | **Human approval plus built-in compliance safeguards** |
+| **Cost** | $1k–$45k per year | Pay data and LLM providers **at cost** |
+
+---
+
+## Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🎯 AI-generated ICP
+Paste a few of your best customers' domains. Proscout analyzes them and writes a precise
+**Ideal Customer Profile** and target titles for the campaign.
+
+</td>
+<td width="50%" valign="top">
+
+### 🔎 Deep lead research
+Waterfall enrichment across **Apollo, Prospeo, Clearbit, and Tavily**: firmographics, tech stack,
+verified decision-maker emails, and recent news, hiring, funding, and leadership signals.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧠 Psychographic personas
+A buyer profile for every contact: communication style, priorities, pain points, likely objections,
+email do's and don'ts, best send time, and a 5-factor fit score.
+
+</td>
+<td valign="top">
+
+### ✍️ Evidence-backed messaging
+Three distinct email variants per lead, each with its own angle and subject line. The writer
+**uses only facts it was given** and never invents metrics, customers, or events.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🛡️ Safe, compliant sending
+Human approval before every send, signed one-click unsubscribe, a suppression list, a 7-day
+duplicate guard, daily send limits, campaign pause, and a test mode.
+
+</td>
+<td valign="top">
+
+### 📊 Full audit trail
+Every agent run is logged with its inputs, outputs, duration, and cache status, so you can see
+exactly why Proscout said what it said.
+
+</td>
+</tr>
+</table>
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A([🎯 Campaign<br/>+ AI ICP]) --> B([📥 Leads<br/>manual · CSV · search])
+    B --> C([🔎 Lead Researcher])
+    C --> D([🧠 Persona Builder])
+    D --> E([✍️ Message Writer<br/>3 variants])
+    E --> F{👤 Human<br/>approval}
+    F -->|approved| G([🛡️ Outreach Executor])
+    G --> H([📨 Inbox])
+
+    style A fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B
+    style C fill:#ECFEFF,stroke:#06B6D4,color:#083344
+    style D fill:#F5F3FF,stroke:#8B5CF6,color:#2E1065
+    style E fill:#FDF4FF,stroke:#D946EF,color:#4A044E
+    style F fill:#FFFBEB,stroke:#F59E0B,color:#451A03
+    style G fill:#F0FDF4,stroke:#22C55E,color:#052E16
 ```
 
-Or open [frontend/index.html](frontend/index.html) directly for the auth gate. The protected console is [frontend/console.html](frontend/console.html).
+### 1. Lead research: grounded, not guessed
 
-Clerk auth controls are wired into both pages. When served through FastAPI, the frontend reads only the Clerk Publishable Key from `GET /api/v1/auth/config`; the secret key remains server-side.
+```mermaid
+flowchart TD
+    L[Lead: company + domain] --> R{Redis cache<br/>30-day TTL}
+    R -->|hit| P[Company profile]
+    R -->|miss| AP[Apollo<br/>firmographics]
+    AP --> PR[Prospeo<br/>verified decision makers]
+    PR --> CB[Clearbit<br/>fallback]
+    CB --> TV[Tavily<br/>recent news & signals]
+    TV --> LLM[LLM synthesis<br/>evidence only]
+    LLM --> P
+    P --> DB[(PostgreSQL)]
+```
 
-## What It Does
+Every AI-derived field carries a `data_confidence` label (`inferred` or `unknown`).
+Facts come from data providers; inferences are marked as inferences.
 
-- Watches for buying signals such as hiring, funding, competitor dissatisfaction, tech stack changes, and company announcements.
-- Enriches companies and decision makers with firmographics, contacts, verified emails, and CRM duplicate checks.
-- Builds persona profiles with pain points, likely objections, communication style, and preferred channel.
-- Routes outreach to email or WhatsApp based on region, company size, relationship state, and persona preference.
-- Writes channel-specific message variants with subject-line A/B tests and anti-generic prompt rules.
-- Sends outreach, schedules follow-ups, logs to HubSpot, and alerts the team in Slack.
-- Stores cross-channel conversation memory and analyzes lost deals to improve future messaging.
+### 2. Persona: who you're actually talking to
 
-## Why It Is Different
+<details>
+<summary><b>Example persona output</b> (click to expand)</summary>
 
-Apollo gives you contacts. Clay enriches them. Outreach sends emails.
+```json
+{
+  "persona_summary": "Growth-stage VP Sales under pressure to scale pipeline after a Series B; values proof over promises.",
+  "communication_style": {
+    "tone": "semi-formal",
+    "preferred_format": "data-driven",
+    "message_length": "short",
+    "best_approach": "Open with the hiring signal and a concrete pipeline metric."
+  },
+  "pain_points": ["Ramping 6 new SDRs without diluting quality", "..."],
+  "likely_objections": ["We already use a sequencing tool", "..."],
+  "email_dos": ["Lead with one specific number", "..."],
+  "email_donts": ["Generic AI buzzwords", "..."],
+  "ideal_send_time": "Tue–Thu, 8–10am local",
+  "persona_score": {
+    "decision_authority": 9,
+    "pain_intensity": 8,
+    "budget_likelihood": 7,
+    "response_likelihood": 6,
+    "overall_fit": 8
+  }
+}
+```
 
-Proscout is designed to do the whole GTM workflow autonomously: it starts from buying signals instead of static lists, unifies email and WhatsApp memory per lead, learns from closed-lost deals, and feeds those patterns back into future message writing.
+</details>
+
+### 3. Sending: guardrails by default
+
+```mermaid
+flowchart LR
+    S[Send request] --> A{Approved?}
+    A -->|no| X1[⛔ Blocked]
+    A -->|yes| B{Campaign<br/>active?}
+    B -->|no| X2[⛔ Blocked]
+    B -->|yes| C{Unsubscribed?}
+    C -->|yes| X3[⛔ Blocked]
+    C -->|no| D{Emailed in<br/>last 7 days?}
+    D -->|yes| X4[⛔ Blocked]
+    D -->|no| E{Under daily<br/>limit?}
+    E -->|no| X5[⛔ Blocked]
+    E -->|yes| OK[✅ Sent + unsubscribe<br/>link + physical address]
+```
+
+Sends are serialized per user so the daily limit can't race, and `EMAIL_MODE=test` routes
+every email to a test inbox until you're ready to go live.
+
+---
+
+## Command center
+
+Proscout ships with a fast, dependency-free web console behind **Clerk** authentication:
+
+- **Dashboard:** pipeline overview and active opportunities
+- **Campaigns:** offers, ICPs, and target titles
+- **Leads:** research dossiers, personas, and fit scores
+- **Outreach:** review, edit, approve, and send variants
+- **Settings:** sending status, limits, and suppression list
+
+Served at **`http://localhost:8000/app`**.
+
+---
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    A[Signal Watcher] --> B[Lead Researcher]
-    B --> C[Persona Builder]
-    C --> D[Channel Router]
-    D --> E[Message Writer]
-    E --> F[Outreach Executor]
-    F --> G[Follow-up Scheduler]
-    F --> H[CRM Logger]
-    F --> I[Conversation Memory]
-    I --> E
-    G --> F
-    H --> J[Lost Deal Analyzer]
-    J --> K[Pattern Store]
-    K --> E
+flowchart TB
+    subgraph Client
+        UI[Web Console<br/>HTML · CSS · JS]
+    end
+    subgraph API["FastAPI"]
+        AUTH[Clerk auth]
+        RT[Campaigns · Leads · Messages<br/>Suppressions · Unsubscribe]
+    end
+    subgraph Agents
+        LR[Lead Researcher]
+        PB[Persona Builder]
+        MW[Message Writer]
+        OE[Outreach Executor]
+    end
+    subgraph Data
+        PG[(PostgreSQL)]
+        RD[(Redis cache)]
+    end
+    subgraph External
+        EN[Apollo · Prospeo<br/>Clearbit · Tavily]
+        AI[OpenRouter LLMs]
+        EM[Resend email]
+    end
+
+    UI --> AUTH --> RT
+    RT --> LR & PB & MW & OE
+    LR --> EN & AI
+    PB --> AI
+    MW --> AI
+    OE --> EM
+    LR & PB --> RD
+    Agents --> PG
 ```
 
-## Agent Pipeline
+### Tech stack
 
-- Signal Watcher: monitors job posts, news, reviews, tech changes, and company updates.
-- Lead Researcher: enriches companies and contacts, checks cache, verifies emails, and avoids duplicate CRM records.
-- Persona Builder: creates decision-maker profiles from public signals and role/company context.
-- Channel Router: selects email or WhatsApp and records the routing rationale.
-- Message Writer: creates personalized outreach variants for the selected channel.
-- Outreach Executor: sends messages and emits send receipts.
-- Follow-up Scheduler: manages timed follow-ups and event-driven overrides.
-- Conversation Memory: stores and retrieves unified cross-channel lead context.
-- Lost Deal Analyzer: converts closed-lost deals into structured learning reports.
-- CRM Logger: keeps HubSpot activity, contacts, and deals synchronized.
+| Layer | Technology |
+|---|---|
+| API | FastAPI (async), Pydantic v2 |
+| Database | PostgreSQL 16, SQLAlchemy 2 (async), Alembic |
+| Cache & queue | Redis, Celery |
+| AI | OpenRouter (model-agnostic), Anthropic, OpenAI |
+| Enrichment | Apollo.io, Prospeo, Clearbit, Tavily |
+| Email | Resend |
+| Auth | Clerk |
+| Frontend | Static HTML/CSS/JS, no build step |
 
-## Target Metrics
-
-- Cache hit rate: above 60% for active campaigns.
-- Time from signal to draft: under 60 seconds.
-- Time from signal to send: under 3 minutes with auto-send enabled.
-- Message variants per lead: 3 body variants plus 2 email subject lines.
-- Outcome tracking: conversion rate by persona, channel, industry, company size, and message variant.
+---
 
 ## Quickstart
 
-1. Copy the environment template:
+### Prerequisites
+- Python 3.11+
+- PostgreSQL 16 and Redis 7 (or `docker compose up redis postgres`)
+- API keys for OpenRouter, Apollo, Prospeo, Tavily, and Clerk
+
+### Setup
 
 ```bash
-cp .env.example .env
-```
-
-2. Start the local stack:
-
-```bash
-docker compose up --build
-```
-
-3. Open the API:
-
-```text
-http://localhost:8000/docs
-```
-
-Useful endpoints:
-
-- `GET /healthz`
-- `GET /api/v1/campaigns`
-- `GET /api/v1/leads`
-- `GET /api/v1/analytics/summary`
-
-## Local Development
-
-```bash
+# 1. Clone and install
+git clone <your-repo-url> proscout && cd proscout
 python -m venv .venv
-.venv\Scripts\activate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-uvicorn proscout.api.main:app --reload
+
+# 2. Configure
+cp .env.example .env             # then fill in your keys
+
+# 3. Create the database schema
+alembic upgrade head
+
+# 4. Run
+uvicorn main:app --reload
 ```
 
-Run checks:
+| URL | What |
+|---|---|
+| `http://localhost:8000/app` | Web console |
+| `http://localhost:8000/docs` | Interactive API docs |
+| `http://localhost:8000/healthz` | Health check |
+
+### Run checks
 
 ```bash
 ruff check .
 pytest
 ```
 
-## Integration Setup
+---
 
-Add credentials to `.env` as each adapter is implemented:
+## API reference
 
-- CRM: HubSpot
-- Outreach: Gmail, Outlook, Twilio WhatsApp Business API, 360dialog
-- Enrichment: Apollo.io, Clearbit, Hunter.io, BuiltWith
-- Productivity: Notion, Slack
-- Scheduling and calls: Calendly, Fireflies.ai
-- Signals: Google News RSS, NewsAPI, LinkedIn Jobs
-- Automation: Zapier webhooks
-- Observability: LangSmith
+All endpoints are prefixed with `/api/v1` except `/unsubscribe` and `/healthz`.
 
-## Evaluation Framework
+<details>
+<summary><b>Campaigns</b></summary>
 
-The `evaluation/` package is reserved for message quality scoring, persona accuracy checks, pipeline benchmarks, cache metrics, and golden datasets. The goal is to make Proscout measurable, not just impressive in a demo.
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/campaigns` | List campaigns |
+| `POST` | `/campaigns` | Create a campaign |
+| `GET` · `PATCH` · `DELETE` | `/campaigns/{id}` | Read, update, or delete |
+| `POST` | `/campaigns/analyze-samples` | Analyze sample customer domains |
+| `POST` | `/campaigns/generate-icp` | Generate an Ideal Customer Profile |
+| `POST` | `/campaigns/suggest-icp` | Suggest ICP refinements |
+
+</details>
+
+<details>
+<summary><b>Leads</b></summary>
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` · `POST` | `/leads` | List or create leads |
+| `POST` | `/leads/bulk` | Import leads from CSV |
+| `POST` | `/leads/search-company` | Find a company to add |
+| `POST` | `/leads/{id}/research` | Run the Lead Researcher |
+| `GET` | `/leads/{id}/profile` | Get the enriched company profile |
+| `POST` · `GET` | `/leads/{id}/persona` | Build or fetch the buyer persona |
+| `DELETE` | `/leads/{id}/persona/cache` | Clear the cached persona |
+| `GET` | `/leads/{id}/agent-runs` | View the agent audit trail |
+
+</details>
+
+<details>
+<summary><b>Messages & sending</b></summary>
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/leads/{id}/messages/generate` | Generate 3 email variants |
+| `GET` | `/leads/{id}/messages` | List a lead's messages |
+| `GET` | `/messages` | List all messages |
+| `POST` | `/messages/{id}/select` | Approve a variant |
+| `PATCH` · `DELETE` | `/messages/{id}` | Edit or delete a draft |
+| `POST` | `/messages/{id}/send` | Send (all guardrails enforced) |
+| `GET` | `/email/status` | Sending mode, limits, and usage |
+| `GET` · `DELETE` | `/suppressions` | Manage the suppression list |
+| `GET` · `POST` | `/unsubscribe` | Public one-click unsubscribe |
+
+</details>
+
+Full schemas are available at `/docs` (OpenAPI).
+
+---
+
+## Configuration
+
+All settings live in `.env`. See [`.env.example`](.env.example) for the full list.
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `REDIS_URL` | Redis cache for research and personas |
+| `CLERK_PUBLISHABLE_KEY` · `CLERK_SECRET_KEY` | Authentication |
+| `OPENROUTER_API_KEY` · `OPENROUTER_MODEL` | LLM provider and model |
+| `APOLLO_API_KEY` · `PROSPEO_API_KEY` · `TAVILY_API_KEY` | Enrichment and signals |
+| `RESEND_API_KEY` · `EMAIL_FROM` · `REPLY_TO_EMAIL` | Email delivery |
+| `EMAIL_MODE` | `test` (default) routes to `TEST_EMAIL_RECIPIENT`; `live` sends for real |
+| `DAILY_SEND_LIMIT` | Max sends per user per day |
+| `SENDER_NAME` · `PHYSICAL_ADDRESS` | Sign-off and CAN-SPAM footer |
+| `APP_BASE_URL` · `UNSUBSCRIBE_SECRET` | Signed unsubscribe links |
+
+---
+
+## Project structure
+
+```text
+proscout/
+├── agents/            # Lead Researcher, Persona Builder, Message Writer, Outreach Executor
+├── api/               # FastAPI routers: campaigns, leads, messages, unsubscribe
+├── database/          # SQLAlchemy models and connection
+├── schemas/           # Pydantic request/response models
+├── alembic/           # Database migrations
+├── frontend/          # Web console (no build step)
+├── workers/           # Celery background tasks
+├── tests/             # Unit tests
+├── docs/              # Architecture, agents, integrations, evaluation
+└── main.py            # Application entrypoint
+```
+
+---
 
 ## Roadmap
 
-- Implement Redis-backed A2A message bus.
-- Build Lead Researcher and CRM Logger first.
-- Add Persona Builder and Message Writer prompts.
-- Ship email execution before WhatsApp execution.
-- Wire the LangGraph state machine.
-- Add signal watchers and Celery follow-up scheduling.
-- Implement lost-deal analysis and pattern feedback.
-- Publish evaluation datasets and benchmark reports.
+- [x] AI-generated ICPs from sample customers
+- [x] Waterfall lead enrichment with caching
+- [x] Psychographic buyer personas
+- [x] Evidence-grounded email variants
+- [x] Approval-gated, compliant email sending
+- [ ] Automated buying-signal watcher (hiring, funding, tech changes)
+- [ ] Follow-up sequences with engagement triggers
+- [ ] HubSpot, Salesforce, and Pipedrive sync
+- [ ] Calendar booking (Cal.com, Calendly)
+- [ ] Simulated-buyer scoring before send
+- [ ] Learning loop from closed-lost deals
+
+See [`docs/`](docs/) for architecture and design notes.
+
+---
+
+## Contributing
+
+Contributions are welcome. Open an issue to discuss a feature or integration, then submit a PR.
+Please run `ruff check .` and `pytest` before submitting.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Released under the [MIT License](LICENSE).
+
+<div align="center">
+<br/>
+<sub>Built for revenue teams who'd rather have conversations than do research.</sub>
+</div>

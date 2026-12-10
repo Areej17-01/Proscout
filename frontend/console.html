@@ -40,6 +40,7 @@
           <a class="nav-link" data-section="messages" href="#">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
             Messages
+            <span class="nav-badge" id="followupNavBadge" title="Follow-ups waiting for approval" hidden></span>
           </a>
           <a class="nav-link" data-section="agents" href="#">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8zM4 10h4M4 14h4M16 10h4M16 14h4M10 4v4M14 4v4M10 16v4M14 16v4" /></svg>
@@ -260,10 +261,13 @@
 
           <section class="section" id="section-messages">
             <div class="section-header"><h2>Messages</h2></div>
-            <div class="empty-state page-empty">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
-              <strong>No messages yet</strong>
-              <span>Outreach sent to leads will appear here across email and WhatsApp.</span>
+            <div id="followupQueue" hidden></div>
+            <div id="messagesList">
+              <div class="empty-state page-empty">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+                <strong>No messages yet</strong>
+                <span>Outreach sent to leads will appear here across email and WhatsApp.</span>
+              </div>
             </div>
           </section>
 
@@ -299,7 +303,12 @@
                   <input id="profileEmail" type="email" disabled />
                   <button class="btn-filled" type="button">Save Changes</button>
                 </article>
-                <article class="settings-panel coming-soon" id="settings-integrations">Coming soon</article>
+                <article class="settings-panel" id="settings-integrations">
+                  <h2>Integrations</h2>
+                  <div class="email-settings-card" id="emailSettingsCard">
+                    <p class="email-settings-muted">Loading email status...</p>
+                  </div>
+                </article>
                 <article class="settings-panel coming-soon" id="settings-api-keys">Coming soon</article>
                 <article class="settings-panel coming-soon" id="settings-notifications">Coming soon</article>
               </div>
@@ -646,6 +655,45 @@
       <div class="button-row">
         <button class="btn-ghost" id="btnCancelLeadDelete" type="button">Cancel</button>
         <button class="btn-danger" id="btnConfirmLeadDelete" type="button">Yes, delete</button>
+      </div>
+    </div>
+
+    <div class="modal-overlay send-email-overlay" id="sendEmailModal" hidden>
+      <div class="modal-card send-email-card" role="dialog" aria-modal="true" aria-labelledby="sendEmailTitle">
+        <button class="modal-close" id="btnCloseSendEmail" type="button" aria-label="Close send email dialog">x</button>
+        <h2 id="sendEmailTitle">Send email</h2>
+        <div class="send-banner" id="sendEmailBanner"></div>
+        <dl class="send-meta" id="sendEmailMeta"></dl>
+        <div class="send-preview" id="sendEmailPreview"></div>
+        <p class="send-usage" id="sendEmailUsage"></p>
+        <div class="modal-footer">
+          <button class="btn-ghost" id="btnCancelSendEmail" type="button">Cancel</button>
+          <button class="btn-filled" id="btnConfirmSendEmail" type="button">Send now</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay followup-review-overlay" id="followupReviewModal" hidden>
+      <div class="modal-card followup-review-card" role="dialog" aria-modal="true" aria-labelledby="followupReviewTitle">
+        <button class="modal-close" id="btnCloseFollowupReview" type="button" aria-label="Close follow-up review">x</button>
+        <h2 id="followupReviewTitle">Review follow-up</h2>
+        <p class="followup-review-sub" id="followupReviewSub"></p>
+        <div class="followup-quality" id="followupReviewQuality"></div>
+        <label class="followup-field">
+          <span>Subject <small id="followupSubjectCount"></small></span>
+          <input id="followupReviewSubject" type="text" maxlength="500" />
+        </label>
+        <label class="followup-field">
+          <span>Body <small id="followupWordCount"></small></span>
+          <textarea id="followupReviewBody" rows="9"></textarea>
+        </label>
+        <div class="followup-why" id="followupReviewWhy"></div>
+        <div class="modal-footer followup-review-footer">
+          <button class="btn-ghost" id="btnFollowupRegenerate" type="button">Regenerate</button>
+          <button class="btn-ghost" id="btnFollowupSkip" type="button">Skip</button>
+          <button class="btn-ghost" id="btnFollowupSave" type="button">Save</button>
+          <button class="btn-filled" id="btnFollowupApprove" type="button">Approve &amp; send</button>
+        </div>
       </div>
     </div>
 

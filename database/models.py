@@ -1,4 +1,18 @@
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UUID, func, text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UUID,
+    UniqueConstraint,
+    func,
+    text,
+)
 
 from database.connection import Base
 
@@ -96,11 +110,13 @@ class Message(Base):
         Index("idx_message_lead_id", "lead_id"),
         Index("idx_message_campaign_id", "campaign_id"),
         Index("idx_message_status", "status"),
+        Index("idx_message_sequence_id", "sequence_id"),
     )
 
     id = uuid_primary_key()
     lead_id = Column(UUID, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
-    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    # Matches migration 6c8b1a3e7d20 (nullable, SET NULL).
+    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
     user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     channel = Column(String(50), nullable=False)
     direction = Column(String(50), nullable=False)
@@ -111,6 +127,27 @@ class Message(Base):
     opened_at = Column(DateTime(timezone=True), nullable=True)
     replied_at = Column(DateTime(timezone=True), nullable=True)
     variant = Column(String(10), nullable=True)
+    provider_message_id = Column(String(255), nullable=True)
+    sent_to = Column(String(255), nullable=True)
+    send_mode = Column(String(20), nullable=True)
+    send_error = Column(Text, nullable=True)
+    # Follow-up sequence (Feature 9). step 0 = initial email, 1..N = follow-ups.
+    sequence_id = Column(
+        UUID, ForeignKey("outreach_sequences.id", ondelete="SET NULL"), nullable=True
+    )
+    step = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    meta = Column(JSON, nullable=True)
+    created_at = created_at_column()
+
+
+class EmailSuppression(Base):
+    __tablename__ = "email_suppressions"
+    __table_args__ = (UniqueConstraint("user_id", "email", name="uq_email_suppression_user_email"),)
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    email = Column(String(255), nullable=False)  # always stored lowercased
+    reason = Column(String(50), nullable=False)  # unsubscribed | bounced | manual
     created_at = created_at_column()
 
 
@@ -125,10 +162,15 @@ class OutreachSequence(Base):
 
     id = uuid_primary_key()
     lead_id = Column(UUID, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
-    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    # Nullable: leads without a campaign can still run a follow-up sequence.
+    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=True)
     current_step = Column(Integer, nullable=False, default=0)
+    # active | awaiting_approval | completed | stopped
     status = Column(String(50), nullable=False, default="active")
     next_action_at = Column(DateTime(timezone=True), nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    # replied | meeting_booked | lost | unsubscribed | manual | finished
+    stop_reason = Column(String(50), nullable=True)
     created_at = created_at_column()
     updated_at = updated_at_column()
 

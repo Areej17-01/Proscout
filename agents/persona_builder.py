@@ -375,22 +375,7 @@ async def analyze_persona(
     contact_title = contact["contact_title"]
     company_name = company_context["company_name"]
     if not api_key:
-        logger.warning("[Persona Builder] OpenRouter skipped: OPENROUTER_API_KEY is not configured")
-        return (
-            normalize_persona(
-                minimal_persona(
-                    contact_name,
-                    contact_title,
-                    company_name,
-                    "Low confidence because OpenRouter is not configured.",
-                ),
-                contact_name,
-                contact_title,
-                company_name,
-                person_context_found,
-            ),
-            0,
-        )
+        raise RuntimeError("OpenRouter key is not configured")
 
     system = (
         "You are an expert sales psychologist and communications strategist. Your job is to build "
@@ -500,65 +485,25 @@ Return ONLY this JSON:
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
+        if response.status_code == 429:
+            raise RuntimeError("OpenRouter rate limit reached; retry persona later")
+        if response.status_code == 401:
+            raise RuntimeError("OpenRouter key was rejected (HTTP 401)")
         if response.status_code >= 400:
-            logger.warning("[Persona Builder] AI persona failed: HTTP %s", response.status_code)
-            return (
-                normalize_persona(
-                    minimal_persona(
-                        contact_name,
-                        contact_title,
-                        company_name,
-                        f"Low confidence because OpenRouter returned HTTP {response.status_code}.",
-                    ),
-                    contact_name,
-                    contact_title,
-                    company_name,
-                    person_context_found,
-                ),
-                1000,
-            )
+            raise RuntimeError(f"OpenRouter persona analysis failed (HTTP {response.status_code})")
 
         content = response.json()["choices"][0]["message"]["content"]
         parsed = parse_ai_json(content)
         if not parsed:
-            logger.warning("[Persona Builder] AI persona JSON parse failed")
-            return (
-                normalize_persona(
-                    minimal_persona(
-                        contact_name,
-                        contact_title,
-                        company_name,
-                        "Low confidence because AI returned an unparsable persona response.",
-                    ),
-                    contact_name,
-                    contact_title,
-                    company_name,
-                    person_context_found,
-                ),
-                1000,
-            )
+            raise RuntimeError("OpenRouter returned invalid persona JSON")
 
         logger.info("[Persona Builder] AI persona: completed")
         return normalize_persona(parsed, contact_name, contact_title, company_name, person_context_found), 1000
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Persona Builder] AI persona failed: %s", exc)
-        return (
-            normalize_persona(
-                minimal_persona(
-                    contact_name,
-                    contact_title,
-                    company_name,
-                    "Low confidence because persona analysis failed before completion.",
-                ),
-                contact_name,
-                contact_title,
-                company_name,
-                person_context_found,
-            ),
-            1000,
-        )
+        raise
 
 
 def persona_overall_fit(persona: dict[str, Any]) -> int | None:
@@ -663,8 +608,8 @@ async def build_persona(lead_id: str, user_id: str) -> dict:
                 raise ValueError("Lead has not been researched yet. Run Lead Researcher first.")
 
             contact_name = clean_string(lead.contact_name)
-            contact_title = clean_string(lead.contact_title)
-            if not contact_name or not contact_title:
+            contact_title = clean_string(lead.contact_title) or "Unknown"
+            if not contact_name:
                 raise ValueError("No contact found for this lead. Lead Researcher must find a contact first.")
 
             raw_enrichment = profile.raw_enrichment if isinstance(profile.raw_enrichment, dict) else {}

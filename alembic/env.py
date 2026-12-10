@@ -34,6 +34,11 @@ def get_database_url() -> str:
     database_url = database_url.replace("postgresql+psycopg://", "postgresql+psycopg2://", 1)
     database_url = database_url.replace("postgresql://", "postgresql+psycopg2://", 1)
     database_url = database_url.replace("postgres://", "postgresql+psycopg2://", 1)
+    try:
+        import psycopg2  # noqa: F401
+    except ImportError:
+        # psycopg2 is not installed in every environment; psycopg (v3) is.
+        database_url = database_url.replace("postgresql+psycopg2://", "postgresql+psycopg://", 1)
     return database_url
 
 
