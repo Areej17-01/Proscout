@@ -84,7 +84,7 @@ async function checkApiHealth() {
   const timeout = window.setTimeout(() => controller.abort(), 4000);
 
   try {
-    const response = await fetch("http://localhost:8001/health", {
+    const response = await fetch("/healthz", {
       cache: "no-store",
       signal: controller.signal,
     });

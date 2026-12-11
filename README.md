@@ -21,6 +21,10 @@ that reads like it came from your best rep, then sends it safely from your own s
 
 [Features](#features) · [How it works](#how-it-works) · [Quickstart](#quickstart) · [API](#api-reference) · [Configuration](#configuration) · [Roadmap](#roadmap)
 
+<br/>
+
+<img src="docs/assets/proscout-landing.gif" alt="Proscout landing page: a buying signal is picked up, the account is researched and scored, an email is drafted, approved and sent, and follow-ups are scheduled" width="900"/>
+
 </div>
 
 ---
@@ -199,6 +203,10 @@ Proscout ships with a fast, dependency-free web console behind **Clerk** authent
 - **Settings:** sending status, limits, and suppression list
 
 Served at **`http://localhost:8000/app`**.
+
+<p align="center">
+  <img src="docs/assets/proscout-console.gif" alt="Proscout console tour: dashboard, leads list, a lead's research dossier and messages, campaigns, and the messages queue" width="900"/>
+</p>
 
 ---
 
