@@ -161,6 +161,26 @@ async function bootClerk() {
 
   await window.Clerk.load({
     ui: { ClerkUI: window.__internal_ClerkUICtor },
+    appearance: {
+      variables: {
+        colorPrimary: "#0b3b3c",
+        colorText: "#14201f",
+        colorTextSecondary: "#6b7774",
+        colorBackground: "#ffffff",
+        colorInputBackground: "#ffffff",
+        colorDanger: "#c2412d",
+        colorSuccess: "#1f8a5b",
+        fontFamily: 'Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+        borderRadius: "8px",
+      },
+      elements: {
+        rootBox: { width: "100%" },
+        cardBox: { width: "100%", maxWidth: "100%", boxShadow: "none", border: "none", borderRadius: "0" },
+        card: { boxShadow: "none", border: "none", padding: "4px 0 20px", background: "transparent" },
+        header: { display: "none" },
+        footer: { background: "transparent" },
+      },
+    },
   });
 
   auth.clerk = window.Clerk;

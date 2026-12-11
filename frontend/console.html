@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Proscout autonomous outbound sales console." />
     <title>Proscout Console</title>
-    <link rel="stylesheet" href="./console.css" />
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <link rel="stylesheet" href="./console.css?v=20261211c" />
   </head>
   <body data-auth-page="app">
     <div class="app-loading" id="appLoading">
@@ -16,7 +17,7 @@
     <div class="app-shell" id="protectedApp" hidden>
       <aside class="sidebar" aria-label="Workspace navigation">
         <a class="brand" href="./console.html" aria-label="Proscout console">
-          <span>P</span>
+          <img class="brand-logo" src="./assets/logo.svg" alt="" width="28" height="28" />
           <strong>Proscout</strong>
         </a>
 
@@ -699,8 +700,8 @@
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-    <script src="./clerk-config.js" defer></script>
-    <script src="./auth.js" defer></script>
-    <script src="./console.js" defer></script>
+    <script src="./clerk-config.js?v=20261211c" defer></script>
+    <script src="./auth.js?v=20261211c" defer></script>
+    <script src="./console.js?v=20261211c" defer></script>
   </body>
 </html>

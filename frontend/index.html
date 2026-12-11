@@ -3,62 +3,323 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Sign in to Proscout." />
-    <title>Proscout | Sign in</title>
-    <link rel="stylesheet" href="./landing.css" />
+    <meta name="description" content="Proscout watches for buying signals, researches the account, and drafts outreach you approve. Follow-ups on schedule, never on autopilot." />
+    <title>Proscout | Find buyers the moment they're ready</title>
+    <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
+    <link rel="stylesheet" href="./landing.css?v=20261211c" />
   </head>
   <body data-auth-page="gate">
-    <main class="auth-page">
-      <canvas id="heroCanvas" aria-hidden="true"></canvas>
+    <!-- ───────────── Nav ───────────── -->
+    <header class="nav" id="nav">
+      <div class="nav-inner">
+        <a class="brand" href="./index.html" aria-label="Proscout home">
+          <img src="./assets/logo.svg" alt="" width="34" height="34" />
+          <span>Proscout</span>
+        </a>
+        <nav class="nav-links" aria-label="Sections">
+          <a href="#product">Product</a>
+          <a href="#how">How it works</a>
+          <a href="#followups">Follow-ups</a>
+          <a href="#control">Control</a>
+        </nav>
+        <div class="nav-actions">
+          <button class="btn btn-ghost" type="button" data-open-auth>Sign in</button>
+          <button class="btn btn-primary" type="button" data-open-auth>Get started</button>
+        </div>
+      </div>
+    </header>
 
-      <section class="auth-shell">
-        <div class="auth-copy">
-          <a class="brand" href="./index.html" aria-label="Proscout home">
-            <span>P</span>
-            <strong>Proscout</strong>
+    <main>
+      <!-- ───────────── Hero ───────────── -->
+      <section class="hero">
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="hero-inner">
+          <a class="pill" href="#followups">
+            <span class="pill-tag">New</span>
+            Follow-ups that draft themselves, on your schedule
+            <span aria-hidden="true">→</span>
           </a>
 
-          <p class="eyebrow">Autonomous GTM intelligence</p>
-          <h1>Turn buyer movement into booked conversations.</h1>
-          <p>
-            Sign in to access your Proscout command center, review buying signals, run agents,
-            approve outreach, and track what the system learns.
+          <h1>
+            Find buyers the moment
+            <span class="hl">they're ready</span> to talk.
+          </h1>
+
+          <p class="hero-sub">
+            Proscout watches funding, hiring, news and tech-stack changes, researches every account,
+            and writes outreach in your voice. You approve. It sends. Nothing goes out without you.
           </p>
 
-          <div class="auth-highlights" aria-label="What Proscout does">
-            <div>
-              <strong>Detect</strong>
-              <span>Finds hiring, funding, review, news, and tech-stack signals.</span>
+          <div class="hero-cta">
+            <button class="btn btn-primary btn-lg" type="button" data-open-auth>
+              Start scouting free
+            </button>
+            <a class="btn btn-outline-light btn-lg" href="#product">
+              <span class="play" aria-hidden="true"></span>
+              Watch it work
+            </a>
+          </div>
+
+          <ul class="hero-proof" aria-label="Highlights">
+            <li>Human approval on every email</li>
+            <li>Unsubscribe &amp; suppression built in</li>
+            <li>Full activity log</li>
+          </ul>
+        </div>
+
+        <!-- Product "video": a live, looping walkthrough of the real workflow -->
+        <div class="demo-wrap" id="product">
+          <div class="demo" id="demo" aria-label="Animated product walkthrough" role="img">
+            <div class="demo-bar">
+              <span></span><span></span><span></span>
+              <div class="demo-url">app.proscout.ai/console</div>
+              <div class="demo-live"><i></i>Live</div>
             </div>
-            <div>
-              <strong>Research</strong>
-              <span>Enriches accounts, contacts, pain points, and CRM context.</span>
+            <div class="demo-body">
+              <aside class="demo-side">
+                <div class="demo-side-brand"><img src="./assets/logo.svg" alt="" width="20" height="20" />Proscout</div>
+                <div class="demo-nav is-active">Signals</div>
+                <div class="demo-nav">Leads</div>
+                <div class="demo-nav">Messages<b>3</b></div>
+                <div class="demo-nav">Campaigns</div>
+              </aside>
+
+              <div class="demo-col demo-signals">
+                <div class="demo-h">Incoming signals</div>
+                <div class="sig" data-step="1">
+                  <span class="sig-ico ico-fund">$</span>
+                  <div><strong>Northwind Labs</strong><small>Raised $24M Series B</small></div>
+                  <em>2m</em>
+                </div>
+                <div class="sig" data-step="2">
+                  <span class="sig-ico ico-hire">+</span>
+                  <div><strong>Lumen Health</strong><small>Hiring 4 SDRs in Austin</small></div>
+                  <em>9m</em>
+                </div>
+                <div class="sig" data-step="3">
+                  <span class="sig-ico ico-tech">⌘</span>
+                  <div><strong>Fieldway</strong><small>Switched CRM to HubSpot</small></div>
+                  <em>14m</em>
+                </div>
+                <div class="sig" data-step="3">
+                  <span class="sig-ico ico-lead">★</span>
+                  <div><strong>Harbor &amp; Co</strong><small>New VP Revenue hired</small></div>
+                  <em>21m</em>
+                </div>
+              </div>
+
+              <div class="demo-col demo-lead" data-step="4">
+                <div class="demo-h">Account research</div>
+                <div class="lead-card">
+                  <div class="lead-top">
+                    <div class="avatar">NL</div>
+                    <div><strong>Northwind Labs</strong><small>Dana Reyes · VP Sales</small></div>
+                    <div class="score"><span id="demoScore">0</span><small>fit</small></div>
+                  </div>
+                  <div class="bars">
+                    <div><label>Timing</label><i style="--w: 94%"></i></div>
+                    <div><label>Fit</label><i style="--w: 88%"></i></div>
+                    <div><label>Intent</label><i style="--w: 79%"></i></div>
+                  </div>
+                  <div class="tags"><span>Series B</span><span>Scaling sales</span><span>Outbound gap</span></div>
+                </div>
+                <div class="why">
+                  <strong>Why now</strong>
+                  <p>Fresh funding plus 6 open sales roles. Teams in this stage usually rebuild outbound within 90 days.</p>
+                </div>
+              </div>
+
+              <div class="demo-col demo-email" data-step="5">
+                <div class="demo-h">Draft · ready for review</div>
+                <div class="mail">
+                  <div class="mail-row"><label>To</label>dana@northwind.io</div>
+                  <div class="mail-row"><label>Subject</label>Congrats on the Series B</div>
+                  <p class="mail-body"><span id="demoTyped"></span><i class="caret"></i></p>
+                  <div class="mail-actions">
+                    <span class="chip-approve" id="demoApprove">Approve &amp; send</span>
+                    <span class="chip-sent" id="demoSent">✓ Sent</span>
+                  </div>
+                </div>
+                <div class="timeline" data-step="7">
+                  <div class="tl-step is-done"><i></i>Day 0<small>Sent</small></div>
+                  <div class="tl-step"><i></i>Day 3<small>Follow-up</small></div>
+                  <div class="tl-step"><i></i>Day 7<small>Follow-up</small></div>
+                  <div class="tl-step"><i></i>Day 10<small>Final</small></div>
+                </div>
+              </div>
             </div>
-            <div>
-              <strong>Execute</strong>
-              <span>Writes, routes, logs, follows up, and learns from outcomes.</span>
+            <div class="demo-progress"><i id="demoProgress"></i></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── Signal ticker ───────────── -->
+      <section class="ticker" aria-label="Signals Proscout watches">
+        <div class="ticker-track">
+          <span>Funding rounds</span><span>Hiring spikes</span><span>Leadership changes</span>
+          <span>Tech-stack switches</span><span>Product launches</span><span>Review-site activity</span>
+          <span>News mentions</span><span>Expansion &amp; new offices</span>
+          <span aria-hidden="true">Funding rounds</span><span aria-hidden="true">Hiring spikes</span>
+          <span aria-hidden="true">Leadership changes</span><span aria-hidden="true">Tech-stack switches</span>
+          <span aria-hidden="true">Product launches</span><span aria-hidden="true">Review-site activity</span>
+          <span aria-hidden="true">News mentions</span><span aria-hidden="true">Expansion &amp; new offices</span>
+        </div>
+      </section>
+
+      <!-- ───────────── How it works ───────────── -->
+      <section class="section" id="how">
+        <div class="section-head reveal">
+          <p class="kicker">How it works</p>
+          <h2>From signal to sent, in one calm workflow.</h2>
+          <p>Three agents do the legwork. You make the calls that matter.</p>
+        </div>
+
+        <div class="steps">
+          <article class="step reveal">
+            <div class="art art-radar" aria-hidden="true">
+              <div class="radar"><i class="sweep"></i><b style="--x: 30%; --y: 34%"></b><b style="--x: 66%; --y: 58%"></b><b style="--x: 44%; --y: 74%"></b></div>
+            </div>
+            <span class="step-no">01</span>
+            <h3>Detect</h3>
+            <p>Finds hiring, funding, review, news and tech-stack signals across your market, around the clock.</p>
+          </article>
+
+          <article class="step reveal">
+            <div class="art art-profile" aria-hidden="true">
+              <div class="profile">
+                <div class="p-head"><i></i><div><b></b><b class="short"></b></div></div>
+                <div class="p-line"></div><div class="p-line"></div><div class="p-line short"></div>
+                <div class="p-chips"><span></span><span></span><span></span></div>
+              </div>
+            </div>
+            <span class="step-no">02</span>
+            <h3>Research</h3>
+            <p>Enriches each account and contact with pain points, triggers and CRM context, so every message has a reason.</p>
+          </article>
+
+          <article class="step reveal">
+            <div class="art art-send" aria-hidden="true">
+              <div class="envelope"><i class="flap"></i><i class="letter"></i></div>
+              <div class="send-check">✓</div>
+            </div>
+            <span class="step-no">03</span>
+            <h3>Execute</h3>
+            <p>Writes, routes and logs outreach. You approve each email, and Proscout learns from every outcome.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ───────────── Follow-ups feature ───────────── -->
+      <section class="feature" id="followups">
+        <div class="feature-inner">
+          <div class="feature-copy reveal">
+            <p class="kicker kicker-light">Follow-up scheduler</p>
+            <h2>Follow-ups on schedule.<br />Never on autopilot.</h2>
+            <p>
+              After your first email goes out, Proscout drafts each follow-up right when it's due,
+              with a fresh angle every time. It waits for your approval before anything is sent.
+            </p>
+            <ul class="checks">
+              <li>Day 3, 7 and 10 cadence, fully configurable</li>
+              <li>Every draft reviewed for filler, pressure and invented facts</li>
+              <li>Stops automatically on reply, meeting booked or unsubscribe</li>
+              <li>Approve, edit, regenerate or skip, one click each</li>
+            </ul>
+          </div>
+
+          <div class="queue reveal" aria-hidden="true">
+            <div class="queue-head">
+              <strong>Follow-ups to review</strong>
+              <span class="badge">3 due</span>
+            </div>
+            <div class="q-item">
+              <div class="avatar a1">DR</div>
+              <div class="q-main"><strong>Dana Reyes</strong><small>Northwind Labs · Follow-up 1</small></div>
+              <span class="q-state s-ready">Draft ready</span>
+            </div>
+            <div class="q-item">
+              <div class="avatar a2">MO</div>
+              <div class="q-main"><strong>Marcus Osei</strong><small>Lumen Health · Follow-up 2</small></div>
+              <span class="q-state s-ready">Draft ready</span>
+            </div>
+            <div class="q-item">
+              <div class="avatar a3">PK</div>
+              <div class="q-main"><strong>Priya Kapoor</strong><small>Fieldway · Final follow-up</small></div>
+              <span class="q-state s-stop">Stopped · replied</span>
+            </div>
+            <div class="q-review">
+              <div class="q-review-row"><span>Word count</span><b>64 / 90</b></div>
+              <div class="q-review-row"><span>Quality review</span><b class="ok">Passed</b></div>
+              <div class="q-review-row"><span>Angle</span><b>New VP hire on sales team</b></div>
             </div>
           </div>
         </div>
+      </section>
 
-        <aside class="auth-card" aria-label="Authentication">
-          <div class="auth-card-head">
-            <div>
-              <p class="eyebrow">Secure workspace</p>
-              <h2 id="authTitle">Sign in to Proscout</h2>
-            </div>
-            <span class="auth-status" id="authStatus">Loading</span>
+      <!-- ───────────── Control ───────────── -->
+      <section class="section" id="control">
+        <div class="section-head reveal">
+          <p class="kicker">You stay in control</p>
+          <h2>Built for teams who care about their sender reputation.</h2>
+        </div>
+        <div class="pillars">
+          <div class="pillar reveal">
+            <span class="pillar-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <h3>Human approval</h3>
+            <p>No email, first touch or follow-up, is sent until a person on your team approves it.</p>
           </div>
+          <div class="pillar reveal">
+            <span class="pillar-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg></span>
+            <h3>Suppression built in</h3>
+            <p>One-click unsubscribe and a suppression list are checked before every single send.</p>
+          </div>
+          <div class="pillar reveal">
+            <span class="pillar-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/></svg></span>
+            <h3>Every action logged</h3>
+            <p>Each agent run, draft and send is recorded, so you always know what happened and why.</p>
+          </div>
+        </div>
+      </section>
 
-          <div class="auth-mount" id="authMount"></div>
-        </aside>
+      <!-- ───────────── Final CTA ───────────── -->
+      <section class="cta">
+        <div class="cta-inner reveal">
+          <img src="./assets/logo.svg" alt="" width="72" height="72" class="cta-logo" />
+          <h2>Your next customer is already sending signals.</h2>
+          <p>Let Proscout spot them first.</p>
+          <button class="btn btn-primary btn-lg" type="button" data-open-auth>Start scouting free</button>
+        </div>
       </section>
     </main>
 
+    <footer class="footer">
+      <div class="footer-inner">
+        <a class="brand brand-small" href="./index.html"><img src="./assets/logo.svg" alt="" width="24" height="24" /><span>Proscout</span></a>
+        <span>Autonomous GTM intelligence</span>
+      </div>
+    </footer>
+
+    <!-- ───────────── Auth dialog (Clerk mounts here) ───────────── -->
+    <div class="auth-overlay" id="authOverlay" aria-hidden="true">
+      <div class="auth-backdrop" data-close-auth></div>
+      <aside class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+        <button class="auth-close" type="button" data-close-auth aria-label="Close">×</button>
+        <div class="auth-card-head">
+          <img src="./assets/logo.svg" alt="" width="44" height="44" />
+          <div>
+            <h2 id="authTitle">Welcome to Proscout</h2>
+            <p>Sign in or create your workspace</p>
+          </div>
+          <span class="auth-status" id="authStatus">Loading</span>
+        </div>
+        <div class="auth-mount" id="authMount"></div>
+      </aside>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-    <script src="./clerk-config.js" defer></script>
-    <script src="./auth.js" defer></script>
-    <script src="./landing.js" defer></script>
+    <script src="./clerk-config.js?v=20261211c" defer></script>
+    <script src="./auth.js?v=20261211c" defer></script>
+    <script src="./landing.js?v=20261211c" defer></script>
   </body>
 </html>
