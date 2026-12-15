@@ -34,6 +34,8 @@ from database.connection import AsyncSessionLocal
 from database.models import AgentRun, Campaign, EmailSuppression, Lead, Message
 from integrations.resend_client import EmailProviderError, provider_configured, send_via_resend
 from services import sequence_service
+from services.notifier import notify_bg
+from services.crm_sync import sync_bg
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +397,7 @@ async def send_email_message(message_id: UUID | str, user_id: UUID | str) -> dic
             # 6. daily limit
             sent_today = await count_sent_today(db, user_uuid)
             if sent_today >= config.daily_limit:
+                notify_bg("send_problem", user_uuid, {"reason": f"Daily limit reached ({sent_today} of {config.daily_limit})", "message_id": str(message.id)})
                 raise _block(
                     f"Daily limit reached ({sent_today} of {config.daily_limit})", 429
                 )
@@ -443,6 +446,7 @@ async def send_email_message(message_id: UUID | str, user_id: UUID | str) -> dic
                 logger.info("[Outreach] Blocked: provider error %s %s", exc.status_code, exc.message)
                 # Commit the error + failed run; message stays "approved".
                 await db.commit()
+                notify_bg("send_problem", user_uuid, {"reason": f"provider error: {exc.message}", "message_id": str(message.id)})
                 if exc.status_code == 429:
                     raise OutreachError(429, "Email provider rate limit, try again shortly") from exc
                 raise OutreachError(502, exc.message) from exc
@@ -485,6 +489,8 @@ async def send_email_message(message_id: UUID | str, user_id: UUID | str) -> dic
                 config.daily_limit,
             )
             await db.commit()
+            notify_bg("email_sent", user_uuid, {"message_id": str(message.id)})
+            sync_bg("email_sent", user_uuid, lead.id, message_id=message.id)
         except OutreachError:
             if db.in_transaction():
                 await db.rollback()

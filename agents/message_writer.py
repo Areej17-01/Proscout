@@ -16,6 +16,8 @@ from sqlalchemy import delete, select
 from agents.persona_builder import parse_ai_json, prompt_value
 from database.connection import AsyncSessionLocal
 from database.models import AgentRun, Campaign, Lead, LeadProfile, Message, User
+from services.claim_check import claim_check, claim_corpus
+from services.notion_playbooks import get_playbook_context, playbook_meta, playbook_prompt_block
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,7 @@ def _build_prompt(
     persona: dict[str, Any],
     campaign: Campaign | None,
     sender_name: str,
+    playbook: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     system = (
         "You write short, specific B2B cold emails that get replies. You only use facts given to you. "
@@ -99,6 +102,7 @@ Return ONLY this JSON:
   {{"angle": "...", "subject": "...", "body": "..."}},
   {{"angle": "...", "subject": "...", "body": "..."}}
 ]}}"""
+    prompt += "\n\n" + playbook_prompt_block(playbook)
     return system, prompt
 
 
@@ -122,7 +126,8 @@ async def write_email_variants(lead_id: str, user_id: str) -> list[Message]:
         user = await db.get(User, user_uuid)
         sender_name = _clean(os.getenv("SENDER_NAME")) or _clean(user.full_name if user else "")
 
-        system, prompt = _build_prompt(lead, raw, persona, campaign, sender_name)
+        playbook = await get_playbook_context(user_uuid, lead.campaign_id)
+        system, prompt = _build_prompt(lead, raw, persona, campaign, sender_name, playbook)
         run_input = {"lead_id": lead_id, "channel": "email"}
         try:
             parsed = parse_ai_json(await _call_openrouter(system, prompt))
@@ -139,6 +144,12 @@ async def write_email_variants(lead_id: str, user_id: str) -> list[Message]:
             ))
             await db.commit()
             raise
+
+        corpus = claim_corpus(
+            playbook["text"] if playbook else None, playbook["digest"] if playbook else None, raw, persona,
+            campaign.icp_description if campaign else None, campaign.description if campaign else None,
+        )
+        claims = [claim_check(f"{_clean(v.get('subject'))}\n{_clean(v.get('body'))}", corpus) for v in variants]
 
         # Replace unsent drafts for this lead; never touch sent messages.
         await db.execute(
@@ -161,6 +172,7 @@ async def write_email_variants(lead_id: str, user_id: str) -> list[Message]:
                 body=_clean(v.get("body")).replace("\\n", "\n"),
                 status="draft",
                 variant=VARIANT_IDS[index],
+                meta={"quality_passed": not claims[index], "quality_issues": claims[index], **playbook_meta(playbook)},
             )
             for index, v in enumerate(variants)
         ]

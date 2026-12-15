@@ -25,6 +25,7 @@ from agents.followup_writer import write_followup
 from database.connection import AsyncSessionLocal
 from database.models import AgentRun, Campaign, EmailSuppression, Lead, OutreachSequence
 from services import sequence_service as seq
+from services.notifier import notify_bg
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +187,7 @@ async def process_due_sequences(db: AsyncSession) -> dict[str, int]:
         _record(db, user_id, lead_id, "completed", run_input, {"action": "drafted", "reason": f"step {step} due"}, started)
         await db.commit()
         counts["drafted"] += 1
+        notify_bg("followup_ready", user_id, {"sequence_id": str(sequence_id), "step": step, "lead_id": str(lead_id)})
 
     counts["stopped"] += await _sweep_waiting(db)
     return counts

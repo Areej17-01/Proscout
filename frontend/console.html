@@ -6,7 +6,7 @@
     <meta name="description" content="Proscout autonomous outbound sales console." />
     <title>Proscout Console</title>
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
-    <link rel="stylesheet" href="./console.css?v=20261211c" />
+    <link rel="stylesheet" href="./console.css?v=20261215a" />
   </head>
   <body data-auth-page="app">
     <div class="app-loading" id="appLoading">
@@ -37,6 +37,7 @@
           <a class="nav-link" data-section="signals" href="#">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 9-13h-6z" /></svg>
             Signals
+            <span class="nav-badge" id="signalNavBadge" title="New signals to review" hidden></span>
           </a>
           <a class="nav-link" data-section="messages" href="#">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
@@ -252,11 +253,48 @@
           </section>
 
           <section class="section" id="section-signals">
-            <div class="section-header"><h2>Signals</h2></div>
-            <div class="empty-state page-empty">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 9-13h-6z" /></svg>
-              <strong>No signals detected</strong>
-              <span>The Signal Watcher agent will surface buying intent here: hiring spikes, funding rounds, tech stack changes, and news.</span>
+            <div class="section-header lead-section-header">
+              <div class="lead-title-line">
+                <h2>Signals</h2>
+                <span class="count-badge" id="signalBudgetLine" hidden></span>
+              </div>
+              <div class="signal-scan-box">
+                <button class="btn-filled" id="btnSignalScan" type="button" disabled>Scan now</button>
+                <small id="signalScanHint"></small>
+              </div>
+            </div>
+
+            <div class="lead-filter-bar signal-controls">
+              <select id="signalCampaignSelect" aria-label="Campaign">
+                <option value="">All campaigns</option>
+              </select>
+              <div class="signal-auto" id="signalAutoField" hidden>
+                <label class="signal-switch">
+                  <input type="checkbox" id="signalAutoScan" role="switch" />
+                  <span class="signal-switch-track" aria-hidden="true"></span>
+                  <span>Auto-scan</span>
+                </label>
+                <small id="signalAutoHint"></small>
+              </div>
+              <button class="link-button signal-sample-link" id="signalSampleLink" type="button" hidden>Add sample signals (dev)</button>
+            </div>
+
+            <p class="signal-last-scan" id="signalLastScan" hidden></p>
+            <div class="signal-progress" id="signalProgress" hidden>
+              <span class="lead-pulse-dot" aria-hidden="true"></span>
+              <span id="signalProgressText"></span>
+            </div>
+            <p class="signal-summary" id="signalSummary" hidden></p>
+
+            <div class="signal-tabs" id="signalTabs" role="tablist">
+              <button type="button" role="tab" data-signal-tab="new" class="is-active">New (0)</button>
+              <button type="button" role="tab" data-signal-tab="approved">Approved (0)</button>
+              <button type="button" role="tab" data-signal-tab="dismissed">Dismissed (0)</button>
+            </div>
+
+            <div class="signal-list" id="signalList"></div>
+            <div class="signal-more" id="signalMore" hidden>
+              <button class="btn-outline" id="signalLoadMore" type="button">Load more</button>
             </div>
           </section>
 
@@ -284,6 +322,13 @@
               <article class="agent-card"><div><strong>CRM Logger</strong><span>Idle</span></div><p>Keeps HubSpot clean and synchronized</p><small><b>Last run:</b> Never</small></article>
               <article class="agent-card"><div><strong>Lost Deal Analyzer</strong><span>Idle</span></div><p>Learns from losses and improves over time</p><small><b>Last run:</b> Never</small></article>
             </div>
+            <section class="pipeline-runs-card" aria-labelledby="pipelineRunsTitle">
+              <div class="pipeline-runs-head">
+                <h3 id="pipelineRunsTitle">Pipeline runs</h3>
+                <span class="pipeline-runs-budget" id="pipelineRunsBudget"></span>
+              </div>
+              <div id="pipelineRunsTable"><div class="panel-empty">Loading pipeline runs...</div></div>
+            </section>
           </section>
 
           <section class="section" id="section-settings">
@@ -291,6 +336,7 @@
               <nav class="settings-nav" aria-label="Settings sections">
                 <button class="settings-link is-active" data-settings-panel="profile" type="button">Profile</button>
                 <button class="settings-link" data-settings-panel="integrations" type="button">Integrations</button>
+                <button class="settings-link" data-settings-panel="playbooks" type="button">Playbooks</button>
                 <button class="settings-link" data-settings-panel="api-keys" type="button">API Keys</button>
                 <button class="settings-link" data-settings-panel="notifications" type="button">Notifications</button>
               </nav>
@@ -309,6 +355,20 @@
                   <div class="email-settings-card" id="emailSettingsCard">
                     <p class="email-settings-muted">Loading email status...</p>
                   </div>
+                  <div class="email-settings-card slack-card" id="slackSettingsCard">
+                    <p class="email-settings-muted">Loading Slack status...</p>
+                  </div>
+                  <div class="email-settings-card slack-card hubspot-card" id="hubspotSettingsCard">
+                    <p class="email-settings-muted">Loading HubSpot status...</p>
+                  </div>
+                  <div class="email-settings-card slack-card notion-card" id="notionSettingsCard">
+                    <p class="email-settings-muted">Loading Notion status...</p>
+                  </div>
+                </article>
+                <article class="settings-panel" id="settings-playbooks">
+                  <h2>Playbooks</h2>
+                  <p class="playbooks-intro">What you sell, your real proof points, tone and objection answers. Attach one to a campaign and both email writers follow it.</p>
+                  <div id="playbooksPanel"><p class="email-settings-muted">Loading playbooks...</p></div>
                 </article>
                 <article class="settings-panel coming-soon" id="settings-api-keys">Coming soon</article>
                 <article class="settings-panel coming-soon" id="settings-notifications">Coming soon</article>
@@ -372,6 +432,12 @@
               <option value="paused">Paused</option>
               <option value="completed">Completed</option>
             </select>
+          </div>
+
+          <div id="campaignPlaybookField" hidden>
+            <label for="campaignPlaybook">Playbook</label>
+            <select id="campaignPlaybook"><option value="">None</option></select>
+            <small class="campaign-playbook-hint">Messages for this campaign will follow this playbook</small>
           </div>
 
           <div class="modal-footer">
@@ -556,6 +622,23 @@
       </div>
     </div>
 
+    <div class="modal-overlay" id="playbookAddModal" hidden>
+      <div class="modal-card playbook-modal-card" role="dialog" aria-modal="true" aria-labelledby="playbookAddTitle">
+        <button class="modal-close" type="button" data-playbook-action="close-add" aria-label="Close">x</button>
+        <h2 id="playbookAddTitle">Add playbook</h2>
+        <input id="playbookSearchInput" type="search" placeholder="Search pages shared with your integration" autocomplete="off" />
+        <div id="playbookPageList" class="playbook-page-list" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="playbookPreviewModal" hidden>
+      <div class="modal-card playbook-modal-card playbook-preview-card" role="dialog" aria-modal="true" aria-labelledby="playbookPreviewTitle">
+        <button class="modal-close" type="button" data-playbook-action="close-preview" aria-label="Close">x</button>
+        <h2 id="playbookPreviewTitle">Playbook</h2>
+        <div id="playbookPreviewBody"></div>
+      </div>
+    </div>
+
     <div class="modal-overlay" id="deleteCampaignModal" hidden>
       <div class="modal-card delete-modal-card" role="dialog" aria-modal="true" aria-labelledby="deleteCampaignTitle">
         <h2 id="deleteCampaignTitle">Delete Campaign?</h2>
@@ -593,6 +676,28 @@
         </div>
       </div>
     </aside>
+
+    <div class="modal-overlay" id="pipelineConfirmModal" hidden>
+      <div class="modal-card pipeline-confirm-card" role="dialog" aria-modal="true" aria-labelledby="pipelineConfirmTitle">
+        <button class="modal-close" id="btnClosePipelineConfirm" type="button" aria-label="Close">x</button>
+        <h2 id="pipelineConfirmTitle">Run the pipeline?</h2>
+        <p class="pipeline-confirm-sub" id="pipelineConfirmSub">Research, contacts, persona and email drafts. Nothing is sent: drafts wait for your approval.</p>
+        <div id="pipelineConfirmBody"><div class="panel-empty">Loading plan...</div></div>
+        <div class="modal-footer">
+          <button class="btn-ghost" id="btnPipelineConfirmCancel" type="button">Cancel</button>
+          <button class="btn-filled" id="btnPipelineConfirmRun" type="button" disabled>Run</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="agentMessagesModal" hidden>
+      <div class="modal-card agent-messages-card" role="dialog" aria-modal="true" aria-labelledby="agentMessagesTitle">
+        <button class="modal-close" id="btnCloseAgentMessages" type="button" aria-label="Close">x</button>
+        <h2 id="agentMessagesTitle">Agent messages</h2>
+        <p class="agent-messages-context" id="agentMessagesContext"></p>
+        <div class="agent-message-log" id="agentMessagesLog"><div class="panel-empty">Loading...</div></div>
+      </div>
+    </div>
 
     <div class="modal-overlay" id="leadModal" hidden>
       <div class="modal-card lead-quickadd-card" role="dialog" aria-modal="true" aria-labelledby="leadModalTitle">
@@ -700,8 +805,8 @@
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-    <script src="./clerk-config.js?v=20261211c" defer></script>
-    <script src="./auth.js?v=20261211c" defer></script>
-    <script src="./console.js?v=20261211c" defer></script>
+    <script src="./clerk-config.js?v=20261213a" defer></script>
+    <script src="./auth.js?v=20261213a" defer></script>
+    <script src="./console.js?v=20261215a" defer></script>
   </body>
 </html>

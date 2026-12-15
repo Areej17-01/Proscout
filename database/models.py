@@ -1,6 +1,7 @@
 from sqlalchemy import (
     Boolean,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -138,6 +139,38 @@ class Message(Base):
     step = Column(Integer, nullable=False, default=0, server_default=text("0"))
     meta = Column(JSON, nullable=True)
     created_at = created_at_column()
+    # Delivery tracking from Resend webhooks (Feature 17).
+    delivered_at = Column(DateTime(timezone=True), nullable=True)
+    clicked_at = Column(DateTime(timezone=True), nullable=True)
+    bounced_at = Column(DateTime(timezone=True), nullable=True)
+    complained_at = Column(DateTime(timezone=True), nullable=True)
+    bounce_type = Column(String(50), nullable=True)
+    bounce_message = Column(Text, nullable=True)
+    open_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    click_count = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    last_event_type = Column(String(50), nullable=True)
+    last_event_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class WebhookEvent(Base):
+    """One row per received provider webhook; the unique key makes retries idempotent."""
+
+    __tablename__ = "webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "event_id", name="uq_webhook_event_provider_event"),
+        Index("idx_webhook_event_received", "received_at"),
+    )
+
+    id = uuid_primary_key()
+    provider = Column(String(50), nullable=False)
+    event_id = Column(String(255), nullable=False)  # svix-id
+    type = Column(String(100), nullable=True)
+    message_id = Column(UUID, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True)
+    matched = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    processed_at = Column(DateTime(timezone=True), nullable=True)
+    error = Column(Text, nullable=True)
+    summary = Column(JSON, nullable=True)
 
 
 class EmailSuppression(Base):
@@ -148,6 +181,72 @@ class EmailSuppression(Base):
     user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     email = Column(String(255), nullable=False)  # always stored lowercased
     reason = Column(String(50), nullable=False)  # unsubscribed | bounced | manual
+    created_at = created_at_column()
+
+
+class UserIntegration(Base):
+    """Per-user connection settings for outside tools (Slack now; HubSpot and Notion later)."""
+
+    __tablename__ = "user_integrations"
+    __table_args__ = (UniqueConstraint("user_id", "provider", name="uq_user_integration_provider"),)
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    provider = Column(String(50), nullable=False)  # slack | hubspot | notion
+    config = Column(JSON, nullable=False, server_default=text("'{}'"))
+    enabled = Column(Boolean, nullable=False, server_default=text("true"))
+    created_at = created_at_column()
+    updated_at = updated_at_column()
+
+
+class CrmLink(Base):
+    """Where a lead lives in the user's CRM (HubSpot record ids). One row per lead and provider."""
+
+    __tablename__ = "crm_links"
+    __table_args__ = (UniqueConstraint("lead_id", "provider", name="uq_crm_link_lead_provider"),)
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    lead_id = Column(UUID, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
+    provider = Column(String(50), nullable=False)  # hubspot
+    hub_id = Column(String(50), nullable=True)
+    company_id = Column(String(50), nullable=True)
+    contact_id = Column(String(50), nullable=True)
+    deal_id = Column(String(50), nullable=True)
+    synced_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+
+
+class Playbook(Base):
+    """A messaging playbook read from a Notion page (read-only copy plus an LLM digest)."""
+
+    __tablename__ = "playbooks"
+    __table_args__ = (UniqueConstraint("user_id", "source", name="uq_playbook_user_source"),)
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    source = Column(String(100), nullable=False)  # Notion page id
+    title = Column(String(500), nullable=True)
+    url = Column(String(1000), nullable=True)
+    content_text = Column(Text, nullable=True)
+    digest = Column(JSON, nullable=True)
+    content_hash = Column(String(64), nullable=True)
+    source_edited_at = Column(DateTime(timezone=True), nullable=True)
+    last_synced_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    truncated = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    char_count = Column(Integer, nullable=True)
+    created_at = created_at_column()
+
+
+class CampaignPlaybook(Base):
+    """Which playbook a campaign's writers follow (at most one per campaign)."""
+
+    __tablename__ = "campaign_playbooks"
+    __table_args__ = (Index("idx_campaign_playbook_playbook_id", "playbook_id"),)
+
+    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True)
+    playbook_id = Column(UUID, ForeignKey("playbooks.id", ondelete="CASCADE"), nullable=False)
     created_at = created_at_column()
 
 
@@ -203,6 +302,8 @@ class Signal(Base):
         Index("idx_signal_type", "signal_type"),
         Index("idx_signal_processed", "processed"),
         Index("idx_signal_detected_at", "detected_at"),
+        Index("idx_signal_user_status", "user_id", "status"),
+        Index("idx_signal_user_domain", "user_id", "company_domain"),
     )
 
     id = uuid_primary_key()
@@ -216,3 +317,98 @@ class Signal(Base):
     processed = Column(Boolean, nullable=False, default=False)
     lead_id = Column(UUID, ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
     detected_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # Signal Watcher (migration e5b1c8d4f207). Company-level data only.
+    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(20), nullable=False, default="new", server_default=text("'new'"))  # new|approved|dismissed
+    fit_score = Column(Integer, nullable=True)
+    fit_reason = Column(Text, nullable=True)
+    evidence_url = Column(Text, nullable=True)
+    evidence_quote = Column(Text, nullable=True)
+    event_date = Column(Date, nullable=True)
+
+
+class SignalScan(Base):
+    """One Signal Watcher run for a campaign (manual or auto). credits_used = Tavily searches."""
+
+    __tablename__ = "signal_scans"
+    __table_args__ = (
+        Index("idx_signal_scan_user_started", "user_id", "started_at"),
+        Index("idx_signal_scan_campaign_started", "campaign_id", "started_at"),
+    )
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False)
+    trigger = Column(String(20), nullable=False)  # manual|auto
+    status = Column(String(20), nullable=False)  # running|completed|failed
+    started_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    queries = Column(JSON, nullable=True)
+    results_count = Column(Integer, nullable=True)
+    candidates_count = Column(Integer, nullable=True)
+    created_count = Column(Integer, nullable=True)
+    dropped = Column(JSON, nullable=True)
+    credits_used = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    error = Column(Text, nullable=True)
+
+
+class CampaignSignalSettings(Base):
+    __tablename__ = "campaign_signal_settings"
+
+    campaign_id = Column(UUID, ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True)
+    auto_scan = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    last_scan_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=True, server_default=func.now(), onupdate=func.now())
+
+
+class PipelineRun(Base):
+    """One orchestrated run (research -> contacts -> persona -> drafts) for a lead.
+    Resume after a pause is a new run with parent_run_id set; no LangGraph checkpointer."""
+
+    __tablename__ = "pipeline_runs"
+    __table_args__ = (
+        Index("idx_pipeline_run_user_created", "user_id", "created_at"),
+        Index("idx_pipeline_run_lead_created", "lead_id", "created_at"),
+    )
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    lead_id = Column(UUID, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
+    campaign_id = Column(UUID, nullable=True)
+    parent_run_id = Column(UUID, nullable=True)
+    trigger = Column(String(20), nullable=False)  # manual|signal|resume
+    status = Column(String(20), nullable=False)  # queued|running|input-required|completed|failed|canceled
+    start_at = Column(String(40), nullable=True)
+    current_agent = Column(String(40), nullable=True)
+    contact_confirmed = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    previous_lead_status = Column(String(50), nullable=True)
+    steps = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
+    input_required = Column(JSON, nullable=True)
+    summary = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    cancel_requested = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    created_at = created_at_column()
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class AgentMessage(Base):
+    """A2A-shaped message between agents inside one pipeline run (context_id = run id)."""
+
+    __tablename__ = "agent_messages"
+    __table_args__ = (Index("idx_agent_message_run_created", "run_id", "created_at"),)
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    run_id = Column(UUID, ForeignKey("pipeline_runs.id", ondelete="CASCADE"), nullable=False)
+    context_id = Column(String(64), nullable=False)
+    task_id = Column(String(64), nullable=True)
+    from_agent = Column(String(40), nullable=False)
+    to_agent = Column(String(40), nullable=False)
+    role = Column(String(10), nullable=False)  # user|agent
+    kind = Column(String(20), nullable=False)  # task|result|handoff|error|input-required|summary
+    state = Column(String(20), nullable=False)  # submitted|working|input-required|completed|failed|canceled|skipped
+    parts = Column(JSON, nullable=False)
+    # "metadata" is reserved on declarative models; the column keeps the A2A name.
+    meta = Column("metadata", JSON, nullable=True)
+    created_at = created_at_column()
