@@ -1750,6 +1750,7 @@ const Leads = {
     LeadMessages.open(this.selectedLead);
     LeadHubspot.open(this.selectedLead);
     LeadPipeline.open(this.selectedLead);
+    LeadMemory.open(this.selectedLead);
 
     const overlay = $("#leadPanelOverlay");
     const panel = $("#leadDetailPanel");
@@ -2361,6 +2362,7 @@ const Leads = {
     const panels = {
       overview: "#leadTabOverview",
       messages: "#leadTabMessages",
+      memory: "#leadTabMemory",
       "agent-runs": "#leadTabAgentRuns",
     };
     Object.entries(panels).forEach(([key, selector]) => {
@@ -2381,6 +2383,7 @@ const Leads = {
     this.selectedProfile = null;
     this.selectedAgentRuns = [];
     LeadPipeline.close();
+    LeadMemory.close();
   },
 
   showModal(selector) {
@@ -4070,6 +4073,7 @@ const LeadMessages = {
     const lead = this.lead;
     const hasContact = Boolean(lead?.contact_name);
     const initial = this.items.filter((m) => Number(m.step || 0) === 0);
+    const drafts = initial.filter((m) => m.direction !== "inbound");
     const label = this.generating
       ? '<span class="btn-spinner"></span>Writing drafts'
       : initial.some((m) => !isSentMessage(m))
@@ -4081,7 +4085,7 @@ const LeadMessages = {
         <button class="btn-outline" type="button" data-msg-action="generate" ${hasContact && !this.generating ? "" : "disabled"}>${label}</button>
       </div>
       ${hasContact ? "" : '<p class="msg-hint">Research this lead to find a contact before writing emails.</p>'}
-      ${this.playbookLine(initial)}
+      ${this.playbookLine(drafts)}
     `;
     const list = initial.length
       ? `<div class="msg-list">${initial.map((m) => this.cardTemplate(m)).join("")}</div>`
@@ -4099,6 +4103,7 @@ const LeadMessages = {
   },
 
   cardTemplate(message) {
+    if (message.direction === "inbound") return inboundReplyCard(message);
     const id = escapeHtml(message.id);
     const sent = isSentMessage(message);
     const variant = message.variant ? `Variant ${escapeHtml(message.variant)}` : "Email";
@@ -4152,6 +4157,7 @@ const LeadMessages = {
         <div class="msg-card-head"><span class="msg-variant">${variant}</span>${messageStatusPill(message)}</div>
         <strong class="msg-subject">${escapeHtml(message.subject || "(no subject)")}</strong>
         <p class="msg-body">${escapeHtml(message.body || "")}</p>
+        ${historyUsedLine(message)}
         ${this.claimsNote(message, sent)}
         ${error}
         <div class="msg-actions">${actions}</div>
@@ -4415,6 +4421,7 @@ const MessagesPage = {
           <tbody>
             ${this.items
               .map((m) => {
+                if (m.direction === "inbound") return inboundReplyRow(m);
                 const sent = isSentMessage(m);
                 const when = sent ? m.sent_at : m.created_at;
                 const detail = sent && m.sent_to ? `<small>to ${escapeHtml(m.sent_to)}</small>` : "";
@@ -5591,7 +5598,7 @@ function pipelineCreditsText(credits) {
   if (credits.apollo) parts.push(`Apollo ${credits.apollo}`);
   if (credits.prospeo) parts.push(`Prospeo up to ${credits.prospeo}`);
   if (credits.tavily) parts.push(`Tavily ${credits.tavily}`);
-  if (credits.openrouter_calls) parts.push(`OpenRouter ${credits.openrouter_calls}`);
+  if (credits.openrouter_calls) parts.push(`AI calls ${credits.openrouter_calls}`);
   return parts.join(", ");
 }
 

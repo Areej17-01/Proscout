@@ -7,6 +7,6 @@ Core runtime layers:
 - API: webhook handlers and campaign/lead endpoints.
 - Agents: one responsibility per agent.
 - Orchestrator: graph, routing, scheduling, approval, and A2A messaging.
-- Memory: Redis entity cache, Pinecone conversation memory, PostgreSQL pattern store.
+- Memory: Redis entity cache, Pinecone or Qdrant conversation memory, PostgreSQL pattern store.
 - Integrations: external service adapters with narrow interfaces.
 

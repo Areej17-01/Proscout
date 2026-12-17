@@ -10,50 +10,23 @@ from time import perf_counter
 from typing import Any
 from uuid import UUID
 
-import httpx
 from sqlalchemy import delete, select
 
 from agents.persona_builder import parse_ai_json, prompt_value
 from database.connection import AsyncSessionLocal
 from database.models import AgentRun, Campaign, Lead, LeadProfile, Message, User
+from integrations import llm_client
 from services.claim_check import claim_check, claim_corpus
+from services.memory_service import get_history_block, history_prompt_block
 from services.notion_playbooks import get_playbook_context, playbook_meta, playbook_prompt_block
 
 logger = logging.getLogger(__name__)
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 VARIANT_IDS = ("A", "B", "C")
 
 
 def _clean(value: Any) -> str:
     return str(value).strip() if value is not None else ""
-
-
-async def _call_openrouter(system: str, prompt: str) -> str:
-    api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY")
-    if not api_key:
-        raise RuntimeError("OpenRouter key is not configured")
-    payload = {
-        "model": os.getenv("OPENROUTER_MODEL") or os.getenv("OPEN_ROUTER_MODEL") or "openai/gpt-4o-mini",
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        # Reasoning models spend part of this budget thinking before the JSON.
-        "max_tokens": 6000,
-        "temperature": 0.6,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
-    if response.status_code == 429:
-        raise RuntimeError("OpenRouter rate limit reached; retry in a moment")
-    if response.status_code == 401:
-        raise RuntimeError("OpenRouter key was rejected (HTTP 401)")
-    if response.status_code >= 400:
-        raise RuntimeError(f"OpenRouter message writing failed (HTTP {response.status_code})")
-    choice = response.json()["choices"][0]
-    content = choice["message"].get("content") or ""
-    if choice.get("finish_reason") == "length" and not content.strip().endswith("}"):
-        raise RuntimeError("OpenRouter response was cut off before the drafts were finished; try again")
-    return content
 
 
 def _build_prompt(
@@ -128,15 +101,17 @@ async def write_email_variants(lead_id: str, user_id: str) -> list[Message]:
 
         playbook = await get_playbook_context(user_uuid, lead.campaign_id)
         system, prompt = _build_prompt(lead, raw, persona, campaign, sender_name, playbook)
+        history, history_items = await get_history_block(user_uuid, lead.id)
+        prompt += history_prompt_block(history)
         run_input = {"lead_id": lead_id, "channel": "email"}
         try:
-            parsed = parse_ai_json(await _call_openrouter(system, prompt))
+            parsed = parse_ai_json(await llm_client.complete(system, prompt))
             variants = [
                 v for v in (parsed.get("variants") or [])
                 if isinstance(v, dict) and _clean(v.get("subject")) and _clean(v.get("body"))
             ][:3]
             if not variants:
-                raise RuntimeError("OpenRouter returned no usable email variants")
+                raise RuntimeError("The AI returned no usable email variants; try again")
         except Exception as exc:
             db.add(AgentRun(
                 user_id=user_uuid, lead_id=lead.id, agent_name="message_writer", status="failed",
@@ -172,7 +147,7 @@ async def write_email_variants(lead_id: str, user_id: str) -> list[Message]:
                 body=_clean(v.get("body")).replace("\\n", "\n"),
                 status="draft",
                 variant=VARIANT_IDS[index],
-                meta={"quality_passed": not claims[index], "quality_issues": claims[index], **playbook_meta(playbook)},
+                meta={"quality_passed": not claims[index], "quality_issues": claims[index], "history_items": history_items, **playbook_meta(playbook)},
             )
             for index, v in enumerate(variants)
         ]

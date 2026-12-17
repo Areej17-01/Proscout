@@ -28,6 +28,8 @@ from api.sequences import (
 from api.unsubscribe import router as unsubscribe_router
 from api.webhooks_resend import router as resend_webhook_router
 from api.email_tracking import dev_webhooks_router, email_tracking_router
+from api.llm import llm_router
+from api.memory import lead_memory_router, memory_router
 from services.sequence_service import scheduler_enabled
 from workers.scheduler import scheduler_loop
 from services.signal_service import autoscan_enabled as signal_autoscan_enabled
@@ -105,6 +107,9 @@ app.include_router(pipeline_router)
 app.include_router(resend_webhook_router)
 app.include_router(email_tracking_router)
 app.include_router(dev_webhooks_router)
+app.include_router(lead_memory_router)
+app.include_router(memory_router)
+app.include_router(llm_router)
 
 
 @app.get("/healthz", tags=["system"])

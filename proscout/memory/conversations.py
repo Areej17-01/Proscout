@@ -2,7 +2,7 @@ from typing import Any
 
 
 class ConversationMemoryStore:
-    """Local placeholder for the future Pinecone-backed conversation memory."""
+    """Local placeholder for the future Qdrant-backed conversation memory."""
 
     def __init__(self) -> None:
         self._events: list[dict[str, Any]] = []

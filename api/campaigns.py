@@ -1,12 +1,10 @@
 import json
 import logging
-import os
 import re
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import distinct, func, select
@@ -14,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.connection import get_db
 from database.models import Campaign, Lead, Message, User
+from integrations import llm_client
 from schemas.campaigns import (
     AnalyzeSamplesRequest,
     AnalyzeSamplesResponse,
@@ -34,55 +33,17 @@ router = APIRouter(prefix="/api/v1/campaigns", tags=["campaigns"])
 OUTREACH_SENT_STATUSES = {"sent", "delivered", "opened", "clicked", "replied"}
 TERMINAL_LEAD_STATUSES = {"meeting_booked", "lost"}
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 AI_UNAVAILABLE_DETAIL = "AI service unavailable, please try again"
 
 
-def _openrouter_api_key() -> str | None:
-    return os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY")
-
-
-def _openrouter_model() -> str:
-    return (
-        os.getenv("OPENROUTER_MODEL")
-        or os.getenv("OPEN_ROUTER_MODEL")
-        or "openai/gpt-4o"
-    )
-
-
-async def call_openrouter(prompt: str, system: str) -> str:
-    """Call OpenRouter's chat completions endpoint and return the message content.
-
-    Raises HTTPException(500) if the call fails for any reason.
-    """
-    api_key = _openrouter_api_key()
-    if not api_key:
-        logger.error("OpenRouter API key is not configured")
-        raise HTTPException(status_code=500, detail=AI_UNAVAILABLE_DETAIL)
-
-    payload = {
-        "model": _openrouter_model(),
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ],
-        "max_tokens": 1000,
-        "temperature": 0.7,
-    }
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-
+async def call_llm(prompt: str, system: str) -> str:
+    """Ask the configured AI provider. Raises HTTPException when it fails for any reason."""
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
-            response.raise_for_status()
-            data = response.json()
-        return data["choices"][0]["message"]["content"]
-    except Exception:  # noqa: BLE001 - any failure is surfaced as 500 to the client
-        logger.exception("OpenRouter call failed")
-        raise HTTPException(status_code=500, detail=AI_UNAVAILABLE_DETAIL) from None
+        return await llm_client.complete(system, prompt, max_tokens=1000, temperature=0.7)
+    except llm_client.LLMError as exc:
+        logger.error("AI call failed: %s", exc)
+        code = 429 if exc.rate_limited else 500
+        raise HTTPException(status_code=code, detail=f"{AI_UNAVAILABLE_DETAIL} ({exc})") from None
 
 
 def parse_ai_json(content: str) -> dict:
@@ -360,7 +321,7 @@ Return ONLY this JSON:
   "suggested_campaign_name": "suggested name for this campaign"
 }}"""
 
-    content = await call_openrouter(prompt, system)
+    content = await call_llm(prompt, system)
     data = parse_ai_json(content)
     patterns = data.get("key_patterns") or []
     if not isinstance(patterns, list):
@@ -396,7 +357,7 @@ Return ONLY this JSON:
   "icp_description": "2-3 paragraph ICP ready to use as an outbound campaign target definition. Include: company characteristics, decision maker profile, likely pain points, buying triggers, and what good fit looks like vs bad fit."
 }}"""
 
-    content = await call_openrouter(prompt, system)
+    content = await call_llm(prompt, system)
     data = parse_ai_json(content)
     return GenerateIcpResponse(
         icp_title=str(data.get("icp_title", "")).strip(),
@@ -441,7 +402,7 @@ Return ONLY this JSON:
   ]
 }}"""
 
-    content = await call_openrouter(prompt, system)
+    content = await call_llm(prompt, system)
     data = parse_ai_json(content)
     raw_options = data.get("options")
     if not isinstance(raw_options, list) or not raw_options:

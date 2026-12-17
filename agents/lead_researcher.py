@@ -13,13 +13,13 @@ from sqlalchemy import select
 
 from database.connection import AsyncSessionLocal
 from database.models import AgentRun, Lead, LeadProfile
+from integrations import llm_client
 
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 APOLLO_ORG_ENRICH_URL = "https://api.apollo.io/api/v1/organizations/enrich"
 CLEARBIT_AUTOCOMPLETE_URL = "https://autocomplete.clearbit.com/v1/companies/suggest"
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 PROSPEO_ENRICH_PERSON_URL = "https://api.prospeo.io/enrich-person"
 PROSPEO_SEARCH_PERSON_URL = "https://api.prospeo.io/search-person"
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
@@ -749,10 +749,6 @@ async def enrich_with_ai(
     clearbit_data: dict[str, Any] | None = None,
     primary_contact: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], int]:
-    api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY")
-    if not api_key:
-        raise RuntimeError("OpenRouter key is not configured")
-
     system = (
         "You analyze B2B company research. Use only the supplied live data. "
         "Never invent company facts, contacts, funding, technology, or news. "
@@ -801,30 +797,11 @@ Return this JSON object:
   }}
 }}"""
 
-    payload = {
-        "model": os.getenv("OPENROUTER_MODEL") or os.getenv("OPEN_ROUTER_MODEL") or "openai/gpt-4o-mini",
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ],
-        "max_tokens": 1400,
-        "temperature": 0.35,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
-        if response.status_code == 429:
-            raise RuntimeError("OpenRouter rate limit reached; retry research later")
-        if response.status_code == 401:
-            raise RuntimeError("OpenRouter key was rejected (HTTP 401)")
-        if response.status_code >= 400:
-            raise RuntimeError(f"OpenRouter research failed (HTTP {response.status_code})")
-        content = response.json()["choices"][0]["message"]["content"]
+        content = await llm_client.complete(system, prompt, max_tokens=1400, temperature=0.35)
         parsed = parse_ai_json(content)
         if not parsed:
-            raise RuntimeError("OpenRouter returned invalid research JSON")
+            raise llm_client.LLMError("The AI returned invalid research JSON; try again")
         logger.info("[Lead Researcher] AI enrichment completed for %s", domain)
         return parsed, 1000
     except Exception as exc:  # noqa: BLE001

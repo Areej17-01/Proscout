@@ -36,6 +36,7 @@ from integrations.resend_client import EmailProviderError, provider_configured, 
 from services import sequence_service
 from services.notifier import notify_bg
 from services.crm_sync import sync_bg
+from services.memory_service import email_text, memory_bg
 
 logger = logging.getLogger(__name__)
 
@@ -491,6 +492,7 @@ async def send_email_message(message_id: UUID | str, user_id: UUID | str) -> dic
             await db.commit()
             notify_bg("email_sent", user_uuid, {"message_id": str(message.id)})
             sync_bg("email_sent", user_uuid, lead.id, message_id=message.id)
+            memory_bg("email_sent", user_uuid, lead.id, email_text(message.subject, message.body), "outbound", occurred_at=message.sent_at, source_message_id=message.id, campaign_id=message.campaign_id, channel=message.channel, step=int(message.step or 0))
         except OutreachError:
             if db.in_transaction():
                 await db.rollback()

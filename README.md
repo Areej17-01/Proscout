@@ -233,7 +233,7 @@ flowchart TB
     end
     subgraph External
         EN[Apollo · Prospeo<br/>Clearbit · Tavily]
-        AI[OpenRouter LLMs]
+        AI[OpenRouter · OpenAI<br/>Gemini · Ollama]
         EM[Resend email]
     end
 
@@ -254,7 +254,7 @@ flowchart TB
 | API | FastAPI (async), Pydantic v2 |
 | Database | PostgreSQL 16, SQLAlchemy 2 (async), Alembic |
 | Cache & queue | Redis, Celery |
-| AI | OpenRouter (model-agnostic), Anthropic, OpenAI |
+| AI | OpenRouter, OpenAI, Gemini, or Ollama (local) |
 | Enrichment | Apollo.io, Prospeo, Clearbit, Tavily |
 | Email | Resend |
 | Auth | Clerk |
@@ -267,7 +267,8 @@ flowchart TB
 ### Prerequisites
 - Python 3.11+
 - PostgreSQL 16 and Redis 7 (or `docker compose up redis postgres`)
-- API keys for OpenRouter, Apollo, Prospeo, Tavily, and Clerk
+- An AI provider (OpenRouter, OpenAI or Gemini key, or Ollama running locally)
+- API keys for Apollo, Prospeo, Tavily, and Clerk
 
 ### Setup
 
@@ -366,8 +367,15 @@ All settings live in `.env`. See [`.env.example`](.env.example) for the full lis
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
 | `REDIS_URL` | Redis cache for research and personas |
+| `MEMORY_STORE` | `pinecone` or `qdrant`; blank picks whichever is configured |
+| `PINECONE_API_KEY` | Memory search by meaning in the cloud ([setup](docs/memory.md)) |
+| `QDRANT_PATH` or `QDRANT_URL` · `QDRANT_API_KEY` | The same with Qdrant: embedded, local Docker, or Qdrant Cloud ([setup](docs/memory.md)) |
 | `CLERK_PUBLISHABLE_KEY` · `CLERK_SECRET_KEY` | Authentication |
-| `OPENROUTER_API_KEY` · `OPENROUTER_MODEL` | LLM provider and model |
+| `LLM_PROVIDER` | `openrouter`, `openai`, `gemini` or `ollama`; blank uses the first one set up |
+| `OPENROUTER_API_KEY` · `OPENROUTER_MODEL` | OpenRouter key and model |
+| `OPENAI_API_KEY` · `OPENAI_MODEL` | OpenAI key and model |
+| `GEMINI_API_KEY` · `GEMINI_MODEL` | Google Gemini key and model |
+| `OLLAMA_MODEL` · `OLLAMA_BASE_URL` | Local model, no key |
 | `APOLLO_API_KEY` · `PROSPEO_API_KEY` · `TAVILY_API_KEY` | Enrichment and signals |
 | `RESEND_API_KEY` · `EMAIL_FROM` · `REPLY_TO_EMAIL` | Email delivery |
 | `EMAIL_MODE` | `test` (default) routes to `TEST_EMAIL_RECIPIENT`; `live` sends for real |

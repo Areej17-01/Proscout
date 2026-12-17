@@ -173,6 +173,32 @@ class WebhookEvent(Base):
     summary = Column(JSON, nullable=True)
 
 
+class MemoryItem(Base):
+    """One thing to remember about a lead. Postgres is the source of truth; the vector store only indexes it."""
+
+    __tablename__ = "memory_items"
+    __table_args__ = (
+        UniqueConstraint("source_message_id", "kind", name="uq_memory_item_source_kind"),
+        Index("idx_memory_item_user_lead_occurred", "user_id", "lead_id", "occurred_at"),
+    )
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    lead_id = Column(UUID, ForeignKey("leads.id", ondelete="CASCADE"), nullable=False)
+    campaign_id = Column(UUID, nullable=True)
+    kind = Column(String(20), nullable=False)  # email_sent|reply|note|outcome
+    direction = Column(String(20), nullable=False)  # outbound|inbound|internal
+    channel = Column(String(50), nullable=True)
+    step = Column(Integer, nullable=True)
+    text = Column(Text, nullable=False)  # max 4000 chars, enforced in memory_service
+    meta = Column(JSON, nullable=True)
+    occurred_at = Column(DateTime(timezone=True), nullable=False)
+    source_message_id = Column(UUID, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True)
+    indexed_at = Column(DateTime(timezone=True), nullable=True)
+    index_error = Column(Text, nullable=True)
+    created_at = created_at_column()
+
+
 class EmailSuppression(Base):
     __tablename__ = "email_suppressions"
     __table_args__ = (UniqueConstraint("user_id", "email", name="uq_email_suppression_user_email"),)

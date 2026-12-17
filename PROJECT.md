@@ -10,9 +10,9 @@ Proscout is an open-source multi-agent AI system that automates the outbound sal
 
 Most outbound tools are glorified mail merge. Proscout starts upstream by monitoring the web for buying signals before a lead knows they need you. It researches each company, builds a psychographic profile of the decision maker, writes outreach that reads like it came from a strong sales rep, executes across email and WhatsApp, follows up based on engagement signals, logs everything to HubSpot, and analyzes lost deals so the system gets smarter.
 
-Every agent has one job. Every agent talks to the others through an A2A message bus. A three-layer memory system made of Redis, Pinecone, and PostgreSQL lets the system avoid repeat work, remember conversations, and improve with every interaction.
+Every agent has one job. Every agent talks to the others through an A2A message bus. A three-layer memory system made of Redis, Pinecone or Qdrant, and PostgreSQL lets the system avoid repeat work, remember conversations, and improve with every interaction.
 
-Built on FastAPI, LangGraph, LangChain, Celery, Redis, Pinecone, PostgreSQL, Docker, and LangSmith.
+Built on FastAPI, LangGraph, LangChain, Celery, Redis, Pinecone or Qdrant, PostgreSQL, Docker, and LangSmith.
 
 ## Frontend Experience
 
@@ -97,7 +97,7 @@ Day 14: No reply -> Mark as nurture
 
 ### 8. Conversation Memory Agent
 
-Stores every inbound and outbound interaction in Pinecone with metadata. Retrieves unified cross-channel context by lead ID so email and WhatsApp become one conversation history.
+Stores every inbound and outbound interaction in Pinecone (or Qdrant locally) with metadata. Retrieves unified cross-channel context by lead ID so email and WhatsApp become one conversation history.
 
 ### 9. Lost Deal Analyzer Agent
 
@@ -146,10 +146,10 @@ Messages are JSON payloads:
 - TTLs: lead profiles 30 days, persona profiles 7 days, signal scores 24 hours.
 - Example keys: `lead:{company_domain}:profile`, `lead:{contact_id}:persona`.
 
-### Layer 2 - Conversation Memory: Pinecone
+### Layer 2 - Conversation Memory: Pinecone or Qdrant
 
 - Stores every message sent and received with metadata.
-- Uses `text-embedding-3-small` or another cost-efficient embedding model.
+- Uses Pinecone's hosted embedding model, or FastEmbed on your machine with Qdrant. No embedding key is needed.
 - Retrieves by semantic search filtered by `lead_id`.
 - Unifies email and WhatsApp history in one index.
 
@@ -190,7 +190,7 @@ Messages are JSON payloads:
 | Reasoning LLM | Claude Sonnet | Persona building and message writing |
 | Routing LLM | Claude Haiku | Fast classification and cost control |
 | Cache and bus | Redis | Entity cache, A2A bus, Celery broker |
-| Vector DB | Pinecone | Conversation memory with metadata filtering |
+| Vector DB | Pinecone (cloud) or Qdrant (local) | Conversation memory with metadata filtering |
 | Relational DB | PostgreSQL | Pattern store and structured outcomes |
 | Workers | Celery | Background execution and scheduled follow-ups |
 | Embeddings | OpenAI text-embedding-3-small | Cost-efficient conversation retrieval |
@@ -224,7 +224,7 @@ LICENSE
 
 ## Recommended Build Order
 
-1. Memory Manager: Redis, Pinecone, and PostgreSQL interfaces.
+1. Memory Manager: Redis, Pinecone or Qdrant, and PostgreSQL interfaces.
 2. Lead Researcher and CRM Logger.
 3. Persona Builder and Message Writer.
 4. Outreach Executor with email first, then WhatsApp.
@@ -239,7 +239,7 @@ LICENSE
 
 - 10 specialized agents communicating through A2A.
 - 16+ external integrations.
-- 3-layer memory system: Redis, Pinecone, PostgreSQL.
+- 3-layer memory system: Redis, Pinecone or Qdrant, PostgreSQL.
 - 2 outreach channels: email and WhatsApp.
 - LangGraph orchestration with conditional edges and checkpointing.
 - LangSmith observability for every agent run.

@@ -178,12 +178,11 @@ def _release_lock(user_id: UUID, lock: asyncio.Lock) -> None:
 
 
 async def _llm_json(system: str, prompt: str) -> dict[str, Any] | None:
-    # Reuse the existing OpenRouter helper and JSON parser.
-    from agents.message_writer import _call_openrouter
     from agents.persona_builder import parse_ai_json
+    from integrations import llm_client
 
     try:
-        content = await _call_openrouter(system, prompt)
+        content = await llm_client.complete(system, prompt)
     except Exception as exc:  # noqa: BLE001 - any LLM failure is reported the same way
         logger.warning("[Signals] LLM call failed: %s", _ascii(exc))
         return None

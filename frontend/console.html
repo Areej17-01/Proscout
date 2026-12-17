@@ -6,7 +6,7 @@
     <meta name="description" content="Proscout autonomous outbound sales console." />
     <title>Proscout Console</title>
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
-    <link rel="stylesheet" href="./console.css?v=20261215a" />
+    <link rel="stylesheet" href="./console.css?v=20261216a" />
   </head>
   <body data-auth-page="app">
     <div class="app-loading" id="appLoading">
@@ -300,6 +300,7 @@
 
           <section class="section" id="section-messages">
             <div class="section-header"><h2>Messages</h2></div>
+            <div class="memory-search" id="memorySearch"></div>
             <div id="followupQueue" hidden></div>
             <div id="messagesList">
               <div class="empty-state page-empty">
@@ -352,6 +353,9 @@
                 </article>
                 <article class="settings-panel" id="settings-integrations">
                   <h2>Integrations</h2>
+                  <div class="email-settings-card slack-card" id="aiSettingsCard">
+                    <p class="email-settings-muted">Loading AI status...</p>
+                  </div>
                   <div class="email-settings-card" id="emailSettingsCard">
                     <p class="email-settings-muted">Loading email status...</p>
                   </div>
@@ -363,6 +367,9 @@
                   </div>
                   <div class="email-settings-card slack-card notion-card" id="notionSettingsCard">
                     <p class="email-settings-muted">Loading Notion status...</p>
+                  </div>
+                  <div class="email-settings-card slack-card" id="memorySettingsCard">
+                    <p class="email-settings-muted">Loading memory status...</p>
                   </div>
                 </article>
                 <article class="settings-panel" id="settings-playbooks">
@@ -395,7 +402,7 @@
               <h2>Frequently Asked Questions</h2>
               <div class="faq-item"><h3>Do I need all integrations connected to use Proscout?</h3><p>No. You can start with just Gmail and Apollo.io to run your first full pipeline. HubSpot, Notion, Slack, and WhatsApp add depth but are not required to get started.</p></div>
               <div class="faq-item"><h3>Does Proscout send emails automatically without my approval?</h3><p>By default, the Message Writer generates drafts and waits for your approval before sending. You can enable auto-send per campaign once you trust the output quality.</p></div>
-              <div class="faq-item"><h3>How does the memory system work?</h3><p>Proscout uses three memory layers. Redis caches lead profiles for 30 days so enrichment APIs are not called twice. Pinecone stores every conversation as embeddings so follow-ups always have full context. PostgreSQL stores outcome patterns so the system learns which approaches work over time.</p></div>
+              <div class="faq-item"><h3>How does the memory system work?</h3><p>Proscout uses three memory layers. Redis caches lead profiles for 30 days so enrichment APIs are not called twice. Pinecone or Qdrant stores every conversation as embeddings so follow-ups always have full context. PostgreSQL stores outcome patterns so the system learns which approaches work over time.</p></div>
             </article>
           </section>
         </div>
@@ -664,12 +671,16 @@
       <div class="lead-panel-tabs" role="tablist" aria-label="Lead details">
         <button class="lead-tab is-active" data-lead-tab="overview" type="button">Overview</button>
         <button class="lead-tab" data-lead-tab="messages" type="button">Messages</button>
+        <button class="lead-tab" data-lead-tab="memory" type="button">Memory</button>
         <button class="lead-tab" data-lead-tab="agent-runs" type="button">Agent Runs</button>
       </div>
       <div class="lead-panel-body">
         <div class="lead-tab-panel is-active" id="leadTabOverview"></div>
         <div class="lead-tab-panel" id="leadTabMessages">
           <div class="panel-empty">No messages yet</div>
+        </div>
+        <div class="lead-tab-panel" id="leadTabMemory">
+          <div class="panel-empty">Nothing remembered yet</div>
         </div>
         <div class="lead-tab-panel" id="leadTabAgentRuns">
           <div class="panel-empty">No agent runs yet</div>
@@ -803,10 +814,20 @@
       </div>
     </div>
 
+    <div class="modal-overlay memory-overlay" id="memoryModal" hidden>
+      <div class="modal-card memory-modal-card" role="dialog" aria-modal="true" aria-labelledby="memoryModalTitle">
+        <button class="modal-close" type="button" data-memory-modal="close" aria-label="Close">x</button>
+        <h2 id="memoryModalTitle">Log reply</h2>
+        <div id="memoryModalBody"></div>
+      </div>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script src="./clerk-config.js?v=20261213a" defer></script>
     <script src="./auth.js?v=20261213a" defer></script>
-    <script src="./console.js?v=20261215a" defer></script>
+    <script src="./console.js?v=20261217b" defer></script>
+    <script src="./memory.js?v=20261217a" defer></script>
+    <script src="./ai-settings.js?v=20261217a" defer></script>
   </body>
 </html>

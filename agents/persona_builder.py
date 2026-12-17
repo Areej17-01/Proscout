@@ -13,11 +13,11 @@ from sqlalchemy import select
 
 from database.connection import AsyncSessionLocal
 from database.models import AgentRun, Lead, LeadProfile
+from integrations import llm_client
 
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 PERSONA_CACHE_TTL_SECONDS = 604_800
 
@@ -370,12 +370,9 @@ async def analyze_persona(
     person_context: str | None,
     person_context_found: bool,
 ) -> tuple[dict[str, Any], int]:
-    api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY")
     contact_name = contact["contact_name"]
     contact_title = contact["contact_title"]
     company_name = company_context["company_name"]
-    if not api_key:
-        raise RuntimeError("OpenRouter key is not configured")
 
     system = (
         "You are an expert sales psychologist and communications strategist. Your job is to build "
@@ -473,31 +470,11 @@ Return ONLY this JSON:
   "confidence_note": "brief note on confidence level - high if person context found, medium if title-based inference only"
 }}"""
 
-    payload = {
-        "model": os.getenv("OPENROUTER_MODEL") or os.getenv("OPEN_ROUTER_MODEL") or "openai/gpt-4o-mini",
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ],
-        "max_tokens": 1800,
-        "temperature": 0.25,
-    }
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(OPENROUTER_URL, json=payload, headers=headers)
-        if response.status_code == 429:
-            raise RuntimeError("OpenRouter rate limit reached; retry persona later")
-        if response.status_code == 401:
-            raise RuntimeError("OpenRouter key was rejected (HTTP 401)")
-        if response.status_code >= 400:
-            raise RuntimeError(f"OpenRouter persona analysis failed (HTTP {response.status_code})")
-
-        content = response.json()["choices"][0]["message"]["content"]
+        content = await llm_client.complete(system, prompt, max_tokens=1800, temperature=0.25)
         parsed = parse_ai_json(content)
         if not parsed:
-            raise RuntimeError("OpenRouter returned invalid persona JSON")
+            raise llm_client.LLMError("The AI returned invalid persona JSON; try again")
 
         logger.info("[Persona Builder] AI persona: completed")
         return normalize_persona(parsed, contact_name, contact_title, company_name, person_context_found), 1000

@@ -32,6 +32,7 @@ build/
 *.db
 *.sqlite
 *.sqlite3
+qdrant_data/
 
 # Node / frontend
 node_modules/
