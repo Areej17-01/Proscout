@@ -64,9 +64,15 @@ function setSection(name) {
   }
   if (sectionName === "agents") {
     AgentsDashboard.init();
+    PipelineRuns.start();
+  } else {
+    PipelineRuns.stop();
   }
   if (sectionName === "messages") {
     MessagesPage.load();
+  }
+  if (sectionName === "signals") {
+    Signals.load();
   }
   if (sectionName === "settings") {
     EmailState.load();
@@ -209,6 +215,15 @@ window.markIntegrationConnected = function markIntegrationConnected(name) {
   const state = readIntegrationState();
   if (!(name in DEFAULT_INTEGRATIONS)) return;
   state[name] = true;
+  writeIntegrationState(state);
+  updateChecklist();
+};
+
+// Set a checklist item from the server's truth (connected or not); markIntegrationConnected only ever turns one on.
+window.setIntegrationConnected = function setIntegrationConnected(name, connected) {
+  const state = readIntegrationState();
+  if (!(name in DEFAULT_INTEGRATIONS)) return;
+  state[name] = Boolean(connected);
   writeIntegrationState(state);
   updateChecklist();
 };
@@ -468,6 +483,7 @@ const Campaigns = {
     $("#campaignIcp").value = campaign.icp_description || "";
     $("#campaignStatus").value = campaign.status || "draft";
     $("#campaignStatusField").removeAttribute("hidden");
+    CampaignPlaybookField.open(campaign);
     this.setSaveLoading(false);
     this.showModal("#campaignModal");
     $("#campaignName").focus();
@@ -894,6 +910,7 @@ const Campaigns = {
         method,
         body: JSON.stringify(this.payload()),
       });
+      if (isEdit) await CampaignPlaybookField.save(this.editing.id);
       this.closeModal("#campaignModal");
       await this.load();
       showToast(isEdit ? "Campaign updated" : "Campaign created");
@@ -1731,6 +1748,9 @@ const Leads = {
     this.renderPanel();
     this.setPanelTab("overview");
     LeadMessages.open(this.selectedLead);
+    LeadHubspot.open(this.selectedLead);
+    LeadPipeline.open(this.selectedLead);
+    LeadMemory.open(this.selectedLead);
 
     const overlay = $("#leadPanelOverlay");
     const panel = $("#leadDetailPanel");
@@ -1757,6 +1777,8 @@ const Leads = {
       this.renderBasicPanel(lead);
     }
     this.renderAgentRuns();
+    LeadHubspot.mount();
+    LeadPipeline.mount();
   },
 
   renderBasicPanel(lead) {
@@ -2340,6 +2362,7 @@ const Leads = {
     const panels = {
       overview: "#leadTabOverview",
       messages: "#leadTabMessages",
+      memory: "#leadTabMemory",
       "agent-runs": "#leadTabAgentRuns",
     };
     Object.entries(panels).forEach(([key, selector]) => {
@@ -2359,6 +2382,8 @@ const Leads = {
     this.selectedLead = null;
     this.selectedProfile = null;
     this.selectedAgentRuns = [];
+    LeadPipeline.close();
+    LeadMemory.close();
   },
 
   showModal(selector) {
@@ -2672,19 +2697,110 @@ const Leads = {
 
 // ---------------------------------------------------------------- Email sending
 
-const SENT_MESSAGE_STATUSES = ["sent", "delivered", "opened", "clicked", "replied", "bounced"];
+const SENT_MESSAGE_STATUSES = ["sent", "delivered", "opened", "clicked", "replied", "bounced", "complained", "failed"];
 
 function isSentMessage(message) {
   return SENT_MESSAGE_STATUSES.includes(message?.status);
 }
 
+const MESSAGE_TRACKING_PILLS = {
+  sent: ["sent", "Sent"],
+  delivered: ["delivered", "Delivered"],
+  opened: ["opened", "Opened"],
+  clicked: ["clicked", "Clicked"],
+  replied: ["clicked", "Replied"],
+  bounced: ["problem", "Bounced"],
+  complained: ["problem", "Spam complaint"],
+  failed: ["problem", "Failed"],
+};
+
 function messageStatusPill(message) {
-  if (isSentMessage(message)) return '<span class="msg-status sent">Sent</span>';
+  if (isSentMessage(message)) {
+    const [cls, label] = MESSAGE_TRACKING_PILLS[message.status] || MESSAGE_TRACKING_PILLS.sent;
+    return `<span class="msg-status ${cls}">${label}</span>`;
+  }
   if (message?.status === "cancelled") return '<span class="msg-status cancelled">Cancelled</span>';
   if (message?.status === "approved") {
     return `<span class="msg-status approved">${Number(message.step || 0) >= 1 ? "Approved" : "Selected"}</span>`;
   }
   return '<span class="msg-status draft">Draft</span>';
+}
+
+const OPENS_TOOLTIP = "Opens can be triggered by email apps and security scanners; treat them as a rough signal.";
+
+function trackingTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
+function deliveryLine(message) {
+  const parts = [];
+  if (message.sent_at) parts.push(`<span>Sent ${escapeHtml(trackingTime(message.sent_at))}</span>`);
+  if (message.delivered_at) parts.push(`<span>Delivered ${escapeHtml(trackingTime(message.delivered_at))}</span>`);
+  if (message.opened_at) {
+    const count = Number(message.open_count || 0);
+    parts.push(
+      `<span class="msg-track-opened" title="${escapeHtml(OPENS_TOOLTIP)}">Opened ${escapeHtml(trackingTime(message.opened_at))}${count > 1 ? ` (${count}x)` : ""}</span>`
+    );
+  }
+  if (message.clicked_at) {
+    const count = Number(message.click_count || 0);
+    parts.push(`<span>Clicked ${escapeHtml(trackingTime(message.clicked_at))}${count > 1 ? ` (${count}x)` : ""}</span>`);
+  }
+  return parts.length ? `<p class="msg-track-line">${parts.join('<span class="msg-track-sep"> - </span>')}</p>` : "";
+}
+
+function deliveryProblem(message) {
+  if (message.status === "bounced") {
+    const kind = message.bounce_type === "hard" ? " (hard)" : "";
+    return `<p class="msg-track-problem">Bounced${kind}${message.bounce_message ? `: ${escapeHtml(message.bounce_message)}` : ""}</p>`;
+  }
+  if (message.status === "complained") return '<p class="msg-track-problem">Marked as spam</p>';
+  if (message.status === "failed") {
+    const reason = message.bounce_message || message.send_error || "Resend could not deliver this email";
+    return `<p class="msg-track-problem">Failed: ${escapeHtml(reason)}</p>`;
+  }
+  if (message.bounce_type && message.bounce_type !== "hard" && isSentMessage(message)) {
+    return `<p class="msg-track-soft">Soft bounce (${escapeHtml(message.bounce_type)})${message.bounce_message ? `: ${escapeHtml(message.bounce_message)}` : ""}. Resend may retry.</p>`;
+  }
+  return "";
+}
+
+function engagementText(message) {
+  if (!isSentMessage(message)) return "";
+  const opens = Number(message.open_count || 0);
+  const clicks = Number(message.click_count || 0);
+  const bits = [];
+  if (opens) bits.push(`${opens} open${opens === 1 ? "" : "s"}`);
+  if (clicks) bits.push(`${clicks} click${clicks === 1 ? "" : "s"}`);
+  return bits.join(", ");
+}
+
+const SIMULATED_EVENTS = [
+  ["delivered", "Delivered"],
+  ["opened", "Opened"],
+  ["clicked", "Clicked"],
+  ["bounced_hard", "Hard bounce"],
+  ["bounced_soft", "Soft bounce"],
+  ["complained", "Spam complaint"],
+];
+
+function simulateControls(message) {
+  if (!SequenceConfig.value?.dev_mode || !message.provider_message_id) return "";
+  const id = escapeHtml(message.id);
+  return `
+    <div class="msg-sim" data-sim-for="${id}">
+      <select class="msg-sim-event" aria-label="Simulate event">
+        ${SIMULATED_EVENTS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
+      </select>
+      <label class="msg-sim-live"><input type="checkbox" class="msg-sim-treat-live" /> Treat as live</label>
+      <button class="seq-dev-link" type="button" data-msg-action="simulate" data-id="${id}">Simulate event</button>
+    </div>
+  `;
 }
 
 function messageStepLabel(message) {
@@ -2694,13 +2810,18 @@ function messageStepLabel(message) {
 
 const EmailState = {
   status: null,
+  webhook: null,
+  stats: null,
 
   async load() {
-    try {
-      this.status = await apiFetch("/email/status", { method: "GET" });
-    } catch {
-      this.status = null;
-    }
+    const [status, webhook, stats] = await Promise.all([
+      apiFetch("/email/status", { method: "GET" }).catch(() => null),
+      apiFetch("/email/webhook-status", { method: "GET" }).catch(() => null),
+      apiFetch("/email/stats?days=30&mode=all", { method: "GET" }).catch(() => null),
+    ]);
+    this.status = status;
+    this.webhook = webhook;
+    this.stats = stats;
     if (this.status?.configured) {
       window.markIntegrationConnected("gmail");
       const label = document.querySelector('[data-integration="gmail"] strong');
@@ -2754,7 +2875,1154 @@ const EmailSettings = {
           : ""
       }
       <small class="email-settings-muted">Read-only. Change these in .env and restart the server.</small>
+      ${this.trackingBlock()}
     `;
+    this.wire(card);
+  },
+
+  wire(card) {
+    if (card.dataset.wired) return;
+    card.dataset.wired = "1";
+    card.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-copy-webhook-url]");
+      if (!button) return;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copyWebhookUrl);
+        showToast("Endpoint URL copied");
+      } catch {
+        showToast("Could not copy. Select the URL and copy it manually.", null, { error: true });
+      }
+    });
+  },
+
+  percent(value) {
+    return value === null || value === undefined ? "-" : `${Math.round(Number(value) * 1000) / 10}%`;
+  },
+
+  trackingBlock() {
+    const webhook = EmailState.webhook;
+    const stats = EmailState.stats;
+    let statusLine = '<p class="email-track-status is-off">Tracking status unavailable</p>';
+    if (webhook) {
+      if (!webhook.configured) {
+        statusLine = '<p class="email-track-status is-off">Secret not set</p>';
+      } else if (webhook.last_event_at) {
+        statusLine = `<p class="email-track-status is-on">Receiving events, last ${escapeHtml(Leads.timeAgo(webhook.last_event_at))}</p>`;
+      } else {
+        statusLine = '<p class="email-track-status is-waiting">No events received yet</p>';
+      }
+    }
+    const errorLine = webhook?.last_error
+      ? `<p class="email-track-error">${escapeHtml(webhook.last_error)}</p>`
+      : "";
+    const url = webhook?.endpoint_url || "";
+    const isLocal = /\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/)/.test(url);
+    const urlRow = url
+      ? `<div class="email-track-url"><code>${escapeHtml(url)}</code><button class="btn-ghost" type="button" data-copy-webhook-url="${escapeHtml(url)}">Copy</button></div>
+         ${isLocal ? '<p class="email-track-local">Resend cannot reach localhost. Start a tunnel and set APP_BASE_URL in .env to its public URL.</p>' : ""}`
+      : "";
+    const statCells = stats
+      ? [
+          ["Sent", stats.sent],
+          ["Delivered", stats.delivered],
+          ["Opened", stats.opened],
+          ["Bounced", stats.bounced],
+          ["Complained", stats.complained],
+        ]
+          .map(([label, value]) => `<div class="email-track-stat"><strong>${escapeHtml(value ?? 0)}</strong><span>${label}</span></div>`)
+          .join("")
+      : "";
+    const rates = stats
+      ? `<p class="email-track-rates">Last 30 days: delivery ${this.percent(stats.rates?.delivery)}, <span title="${escapeHtml(OPENS_TOOLTIP)}">open ${this.percent(stats.rates?.open)}</span>, bounce ${this.percent(stats.rates?.bounce)}</p>`
+      : "";
+    return `
+      <div class="email-track">
+        <div class="email-track-head"><strong>Delivery tracking</strong></div>
+        ${statusLine}
+        ${errorLine}
+        ${urlRow}
+        <ol class="email-track-steps">
+          <li>Expose the app on a public URL (for example a tunnel such as ngrok).</li>
+          <li>In Resend, open Webhooks and click Add endpoint, using the URL above.</li>
+          <li>Select the email events (delivered, opened, clicked, bounced, complained, failed, suppressed).</li>
+          <li>Copy the signing secret into RESEND_WEBHOOK_SECRET in .env and restart.</li>
+        </ol>
+        ${statCells ? `<div class="email-track-stats">${statCells}</div>` : ""}
+        ${rates}
+        <small class="email-settings-muted">In live mode, hard bounces and spam complaints are suppressed automatically.</small>
+      </div>
+    `;
+  },
+};
+
+const SLACK_EVENT_LABELS = {
+  email_sent: "Email sent",
+  followup_ready: "Follow-up ready for approval",
+  outcome: "Reply, meeting booked or lead lost",
+  unsubscribed: "Contact unsubscribed",
+  send_problem: "Email could not be sent",
+};
+
+const SlackSettings = {
+  status: null,
+  loadFailed: false,
+  draftUrl: "",
+  connectError: "",
+  connecting: false,
+  testing: false,
+  confirmingDisconnect: false,
+  initialized: false,
+
+  async load() {
+    this.init();
+    try {
+      this.status = await apiFetch("/integrations/slack", { method: "GET" });
+      this.loadFailed = false;
+      window.setIntegrationConnected("slack", this.status.connected);
+    } catch {
+      this.status = null;
+      this.loadFailed = true;
+    }
+    this.render();
+  },
+
+  init() {
+    if (this.initialized) return;
+    const card = $("#slackSettingsCard");
+    if (!card) return;
+    this.initialized = true;
+
+    card.addEventListener("input", (event) => {
+      if (event.target.id === "slackWebhookInput") this.draftUrl = event.target.value;
+    });
+    card.addEventListener("keydown", (event) => {
+      if (event.target.id === "slackWebhookInput" && event.key === "Enter") {
+        event.preventDefault();
+        this.connect();
+      }
+    });
+    card.addEventListener("change", (event) => {
+      const name = event.target.dataset.slackEvent;
+      if (name) this.saveEvent(name, event.target.checked, event.target);
+    });
+    card.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-slack-action]")?.dataset.slackAction;
+      if (action === "connect") this.connect();
+      if (action === "test") this.sendTest();
+      if (action === "ask-disconnect") { this.confirmingDisconnect = true; this.render(); }
+      if (action === "cancel-disconnect") { this.confirmingDisconnect = false; this.render(); }
+      if (action === "disconnect") this.disconnect();
+    });
+  },
+
+  async connect() {
+    const url = this.draftUrl.trim();
+    if (!url) {
+      this.connectError = "Paste your Slack webhook URL first.";
+      this.render();
+      return;
+    }
+    this.connecting = true;
+    this.connectError = "";
+    this.render();
+    try {
+      this.status = await apiFetch("/integrations/slack", {
+        method: "PUT",
+        body: JSON.stringify({ webhook_url: url }),
+      });
+      this.draftUrl = "";
+      window.setIntegrationConnected("slack", this.status.connected);
+      showToast("Slack connected");
+    } catch (error) {
+      this.connectError = error.message;
+    } finally {
+      this.connecting = false;
+      this.render();
+    }
+  },
+
+  async saveEvent(name, checked, input) {
+    input.disabled = true;
+    try {
+      this.status = await apiFetch("/integrations/slack", {
+        method: "PUT",
+        body: JSON.stringify({ events: { [name]: checked } }),
+      });
+    } catch (error) {
+      input.checked = !checked;
+      showToast(`Could not save: ${error.message}`, null, { error: true });
+    } finally {
+      input.disabled = false;
+    }
+  },
+
+  async sendTest() {
+    this.testing = true;
+    this.render();
+    try {
+      const result = await apiFetch("/integrations/slack/test", { method: "POST" });
+      if (result.ok) showToast("Check your Slack channel");
+      else showToast(result.error || "Slack did not accept the test message", null, { error: true });
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.testing = false;
+      this.render();
+    }
+  },
+
+  async disconnect() {
+    try {
+      await apiFetch("/integrations/slack", { method: "DELETE" });
+      this.status = { connected: false, webhook_masked: null, events: {} };
+      window.setIntegrationConnected("slack", false);
+      showToast("Slack disconnected");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.confirmingDisconnect = false;
+      this.render();
+    }
+  },
+
+  render() {
+    const card = $("#slackSettingsCard");
+    if (!card) return;
+    if (this.loadFailed) {
+      card.innerHTML = '<p class="email-settings-muted">Slack status unavailable. Is the API running?</p>';
+      return;
+    }
+    if (!this.status) return;
+
+    if (!this.status.connected) {
+      card.innerHTML = `
+        <div class="email-settings-head"><strong>Slack</strong><small>Pipeline alerts in your channel</small></div>
+        <ol class="slack-steps">
+          <li>Create a Slack app from scratch at <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener noreferrer">api.slack.com/apps</a>.</li>
+          <li>Turn on <strong>Incoming Webhooks</strong>, then add a webhook to your channel.</li>
+          <li>Copy the webhook URL and paste it below.</li>
+        </ol>
+        <div class="slack-connect">
+          <label for="slackWebhookInput">Webhook URL</label>
+          <div class="slack-connect-row">
+            <input id="slackWebhookInput" type="url" autocomplete="off" spellcheck="false"
+              placeholder="https://hooks.slack.com/services/..." value="${escapeHtml(this.draftUrl)}"
+              ${this.connecting ? "disabled" : ""} aria-describedby="slackConnectError" />
+            <button class="btn-filled" type="button" data-slack-action="connect" ${this.connecting ? "disabled" : ""}>
+              ${this.connecting ? '<span class="btn-spinner"></span>Connecting' : "Connect"}
+            </button>
+          </div>
+          <p class="field-error" id="slackConnectError" role="alert">${escapeHtml(this.connectError)}</p>
+        </div>
+      `;
+      return;
+    }
+
+    const events = this.status.events || {};
+    card.innerHTML = `
+      <div class="email-settings-head">
+        <strong>Slack</strong>
+        <span class="email-mode-badge connected">Connected</span>
+      </div>
+      <div class="email-settings-row"><span>Webhook</span><strong>${escapeHtml(this.status.webhook_masked || "")}</strong></div>
+      <fieldset class="slack-events">
+        <legend>Send an alert when</legend>
+        ${Object.entries(SLACK_EVENT_LABELS)
+          .map(
+            ([name, label]) => `
+          <label><input type="checkbox" data-slack-event="${name}" ${events[name] !== false ? "checked" : ""} />${escapeHtml(label)}</label>`
+          )
+          .join("")}
+      </fieldset>
+      ${
+        this.confirmingDisconnect
+          ? `<div class="slack-confirm" role="group" aria-label="Confirm disconnect">
+              <span>Disconnect Slack? Alerts will stop.</span>
+              <button class="btn-danger" type="button" data-slack-action="disconnect">Disconnect</button>
+              <button class="btn-ghost" type="button" data-slack-action="cancel-disconnect">Cancel</button>
+            </div>`
+          : `<div class="slack-actions">
+              <button class="btn-outline" type="button" data-slack-action="test" ${this.testing ? "disabled" : ""}>
+                ${this.testing ? '<span class="btn-spinner"></span>Sending' : "Send test message"}
+              </button>
+              <button class="btn-ghost" type="button" data-slack-action="ask-disconnect">Disconnect</button>
+            </div>`
+      }
+    `;
+  },
+};
+
+const HUBSPOT_SCOPES = [
+  "crm.objects.contacts.read",
+  "crm.objects.contacts.write",
+  "crm.objects.companies.read",
+  "crm.objects.companies.write",
+  "crm.objects.deals.read",
+  "crm.objects.deals.write",
+  "crm.schemas.contacts.read",
+  "crm.schemas.companies.read",
+  "crm.schemas.deals.read",
+];
+
+const HubSpotSettings = {
+  status: null,
+  loadFailed: false,
+  draftToken: "",
+  connectError: "",
+  connecting: false,
+  testing: false,
+  confirmingDisconnect: false,
+  initialized: false,
+
+  get connected() {
+    return Boolean(this.status?.connected);
+  },
+
+  async load() {
+    this.init();
+    try {
+      this.status = await apiFetch("/integrations/hubspot", { method: "GET" });
+      this.loadFailed = false;
+      window.setIntegrationConnected("hubspot", this.status.connected);
+    } catch {
+      this.status = null;
+      this.loadFailed = true;
+    }
+    this.render();
+    LeadHubspot.refresh();
+  },
+
+  init() {
+    if (this.initialized) return;
+    const card = $("#hubspotSettingsCard");
+    if (!card) return;
+    this.initialized = true;
+
+    card.addEventListener("input", (event) => {
+      if (event.target.id === "hubspotTokenInput") this.draftToken = event.target.value;
+    });
+    card.addEventListener("keydown", (event) => {
+      if (event.target.id === "hubspotTokenInput" && event.key === "Enter") {
+        event.preventDefault();
+        this.connect();
+      }
+    });
+    card.addEventListener("change", (event) => {
+      const option = event.target.dataset.hubspotOption;
+      if (option) this.saveOption(option, event.target.checked, event.target);
+    });
+    card.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-hubspot-action]")?.dataset.hubspotAction;
+      if (action === "connect") this.connect();
+      if (action === "copy-scopes") this.copyScopes();
+      if (action === "test") this.testConnection();
+      if (action === "ask-disconnect") { this.confirmingDisconnect = true; this.render(); }
+      if (action === "cancel-disconnect") { this.confirmingDisconnect = false; this.render(); }
+      if (action === "disconnect") this.disconnect();
+    });
+  },
+
+  async connect() {
+    const token = this.draftToken.trim();
+    if (!token) {
+      this.connectError = "Paste your HubSpot access token first.";
+      this.render();
+      return;
+    }
+    this.connecting = true;
+    this.connectError = "";
+    this.render();
+    try {
+      this.status = await apiFetch("/integrations/hubspot", {
+        method: "PUT",
+        body: JSON.stringify({ access_token: token }),
+      });
+      this.draftToken = "";
+      window.setIntegrationConnected("hubspot", this.status.connected);
+      showToast("HubSpot connected");
+      LeadHubspot.refresh();
+    } catch (error) {
+      this.connectError = error.message;
+    } finally {
+      this.connecting = false;
+      this.render();
+    }
+  },
+
+  async copyScopes() {
+    try {
+      await navigator.clipboard.writeText(HUBSPOT_SCOPES.join("\n"));
+      showToast("Scopes copied");
+    } catch {
+      showToast("Select the scopes and copy them by hand", null, { error: true });
+    }
+  },
+
+  async saveOption(name, checked, input) {
+    input.disabled = true;
+    try {
+      this.status = await apiFetch("/integrations/hubspot", {
+        method: "PATCH",
+        body: JSON.stringify({ [name]: checked }),
+      });
+    } catch (error) {
+      input.checked = !checked;
+      showToast(`Could not save: ${error.message}`, null, { error: true });
+    } finally {
+      input.disabled = false;
+    }
+  },
+
+  async testConnection() {
+    this.testing = true;
+    this.render();
+    try {
+      this.status = await apiFetch("/integrations/hubspot/test", { method: "POST" });
+      const missing = this.status.missing_scopes || [];
+      if (missing.length) showToast(`Connected, but ${missing.length} scope${missing.length === 1 ? " is" : "s are"} missing`, null, { error: true });
+      else showToast("HubSpot connection works");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.testing = false;
+      this.render();
+    }
+  },
+
+  async disconnect() {
+    try {
+      await apiFetch("/integrations/hubspot", { method: "DELETE" });
+      this.status = { connected: false };
+      window.setIntegrationConnected("hubspot", false);
+      showToast("HubSpot disconnected");
+      LeadHubspot.refresh();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.confirmingDisconnect = false;
+      this.render();
+    }
+  },
+
+  scopesLine() {
+    const s = this.status;
+    if (!s.scopes_checked) {
+      return '<p class="hubspot-scopes muted">HubSpot does not report a service key\'s scopes. Make sure all 9 scopes were added to the key.</p>';
+    }
+    const missing = s.missing_scopes || [];
+    if (!missing.length) return '<p class="hubspot-scopes ok">All 9 scopes present</p>';
+    return `<p class="hubspot-scopes warn">Missing: ${missing.map((name) => `<code>${escapeHtml(name)}</code>`).join(", ")}</p>`;
+  },
+
+  pipelineLine() {
+    const p = this.status.pipeline;
+    if (!p) {
+      return '<p class="hubspot-pipeline warn">No deal pipeline found. Deals are skipped until one exists.</p>';
+    }
+    const lost = p.stage_lost ? escapeHtml(p.stage_lost) : "<em>not found</em>";
+    return `<p class="hubspot-pipeline">New &rarr; ${escapeHtml(p.stage_new || "not found")}, Meeting booked &rarr; ${escapeHtml(p.stage_booked || "not found")}, Lost &rarr; ${lost}</p>`;
+  },
+
+  render() {
+    const card = $("#hubspotSettingsCard");
+    if (!card) return;
+    if (this.loadFailed) {
+      card.innerHTML = '<p class="email-settings-muted">HubSpot status unavailable. Is the API running?</p>';
+      return;
+    }
+    if (!this.status) return;
+
+    if (!this.status.connected) {
+      card.innerHTML = `
+        <div class="email-settings-head"><strong>HubSpot</strong><small>Log companies, contacts, deals and emails</small></div>
+        <ol class="slack-steps">
+          <li>Create a developer account and a developer test account at <a href="https://developers.hubspot.com" target="_blank" rel="noopener noreferrer">developers.hubspot.com</a> and use the test account's token while Proscout is in test mode.</li>
+          <li>In that account go to <strong>Development &gt; Keys &gt; Service keys</strong> and click <strong>Create service key</strong>.</li>
+          <li>Click <strong>Add new scope</strong>, tick the 9 scopes below, click <strong>Update</strong>, then <strong>Create</strong>.</li>
+          <li>Click the key's name, then <strong>Show</strong> and <strong>Copy</strong>, and paste it below.</li>
+        </ol>
+        <p class="email-settings-muted hubspot-alt">Already have a legacy private app? Its token from the <strong>Auth</strong> tab works too. (HubSpot stopped allowing new legacy apps in October 2026.)</p>
+        <div class="hubspot-scope-block">
+          <pre id="hubspotScopes">${HUBSPOT_SCOPES.map(escapeHtml).join("\n")}</pre>
+          <button class="btn-ghost" type="button" data-hubspot-action="copy-scopes">Copy</button>
+        </div>
+        <div class="slack-connect">
+          <label for="hubspotTokenInput">Access token</label>
+          <div class="slack-connect-row">
+            <input id="hubspotTokenInput" type="password" autocomplete="off" spellcheck="false"
+              placeholder="pat-na1-..." value="${escapeHtml(this.draftToken)}"
+              ${this.connecting ? "disabled" : ""} aria-describedby="hubspotConnectError" />
+            <button class="btn-filled" type="button" data-hubspot-action="connect" ${this.connecting ? "disabled" : ""}>
+              ${this.connecting ? '<span class="btn-spinner"></span>Connecting' : "Connect"}
+            </button>
+          </div>
+          <p class="field-error" id="hubspotConnectError" role="alert">${escapeHtml(this.connectError)}</p>
+        </div>
+      `;
+      return;
+    }
+
+    const s = this.status;
+    card.innerHTML = `
+      <div class="email-settings-head">
+        <strong>HubSpot</strong>
+        <span class="email-mode-badge connected">Connected</span>
+      </div>
+      <div class="email-settings-row"><span>Account</span><strong>Hub ID ${escapeHtml(s.hub_id || "")}</strong></div>
+      <div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>
+      ${this.scopesLine()}
+      ${this.pipelineLine()}
+      <fieldset class="slack-events">
+        <legend>When Proscout sends or records an outcome</legend>
+        <label><input type="checkbox" data-hubspot-option="create_deals" ${s.create_deals ? "checked" : ""} />Create deals</label>
+        <label><input type="checkbox" data-hubspot-option="log_notes" ${s.log_notes ? "checked" : ""} />Log emails as notes</label>
+      </fieldset>
+      ${
+        this.confirmingDisconnect
+          ? `<div class="slack-confirm" role="group" aria-label="Confirm disconnect">
+              <span>Disconnect HubSpot? Syncing will stop.</span>
+              <button class="btn-danger" type="button" data-hubspot-action="disconnect">Disconnect</button>
+              <button class="btn-ghost" type="button" data-hubspot-action="cancel-disconnect">Cancel</button>
+            </div>`
+          : `<div class="slack-actions">
+              <button class="btn-outline" type="button" data-hubspot-action="test" ${this.testing ? "disabled" : ""}>
+                ${this.testing ? '<span class="btn-spinner"></span>Testing' : "Test connection"}
+              </button>
+              <button class="btn-ghost" type="button" data-hubspot-action="ask-disconnect">Disconnect</button>
+            </div>`
+      }
+      <p class="email-settings-muted">While Proscout is in test mode, sync to a HubSpot test account, not your live CRM.</p>
+    `;
+  },
+};
+
+// The "HubSpot" section at the end of the lead panel's Overview tab.
+const LeadHubspot = {
+  leadId: null,
+  status: null,
+  syncing: false,
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    const panel = $("#leadDetailPanel");
+    if (!panel) return;
+    this.initialized = true;
+    panel.addEventListener("click", (event) => {
+      if (event.target.closest("[data-hubspot-lead-action]")) this.sync();
+    });
+  },
+
+  async open(lead) {
+    this.init();
+    this.leadId = lead?.id || null;
+    this.status = null;
+    this.syncing = false;
+    this.render();
+    await this.load();
+  },
+
+  // Re-check after Settings connects or disconnects HubSpot.
+  refresh() {
+    if (this.leadId) this.load();
+  },
+
+  async load() {
+    const leadId = this.leadId;
+    if (!leadId) return;
+    if (HubSpotSettings.status && !HubSpotSettings.connected) {
+      this.status = { connected: false };
+      this.render();
+      return;
+    }
+    try {
+      const status = await apiFetch(`/leads/${leadId}/hubspot`, { method: "GET" });
+      if (leadId === this.leadId) this.status = status;
+    } catch {
+      if (leadId === this.leadId) this.status = null;
+    }
+    this.render();
+  },
+
+  // renderPanel() rebuilds the Overview tab; put the section back each time.
+  mount() {
+    const overview = $("#leadTabOverview");
+    if (!overview) return;
+    if (!$("#leadHubspotSection")) {
+      const section = document.createElement("section");
+      section.className = "panel-section lead-hubspot";
+      section.id = "leadHubspotSection";
+      section.hidden = true;
+      overview.appendChild(section);
+    }
+    this.render();
+  },
+
+  async sync() {
+    const leadId = this.leadId;
+    if (!leadId || this.syncing) return;
+    this.syncing = true;
+    this.render();
+    try {
+      const status = await apiFetch(`/leads/${leadId}/hubspot/sync`, { method: "POST" });
+      if (leadId === this.leadId) this.status = status;
+      if (status.last_error) showToast(`HubSpot sync failed: ${status.last_error}`, null, { error: true });
+      else showToast("Synced to HubSpot");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.syncing = false;
+      this.render();
+    }
+  },
+
+  render() {
+    const section = $("#leadHubspotSection");
+    if (!section) return;
+    const s = this.status;
+    if (!s || !s.connected || this.leadId !== Leads.selectedLead?.id) {
+      section.hidden = true;
+      section.innerHTML = "";
+      return;
+    }
+    const links = [
+      ["Contact", s.contact_url],
+      ["Company", s.company_url],
+      ["Deal", s.deal_url],
+    ]
+      .filter(([, url]) => safeExternalUrl(url))
+      .map(([label, url]) => `<a href="${escapeHtml(safeExternalUrl(url))}" target="_blank" rel="noopener noreferrer">${label}</a>`)
+      .join("");
+    const state = s.synced && s.synced_at ? `Synced ${escapeHtml(Leads.timeAgo(s.synced_at))}` : "Not synced";
+    const button = (label) =>
+      `<button class="btn-outline" type="button" data-hubspot-lead-action="sync" ${this.syncing ? "disabled" : ""}>${
+        this.syncing ? '<span class="btn-spinner"></span>Syncing' : label
+      }</button>`;
+
+    section.hidden = false;
+    section.innerHTML = `
+      <h3>HubSpot</h3>
+      <p class="lead-hubspot-state">${state}</p>
+      ${links ? `<div class="lead-hubspot-links">${links}</div>` : ""}
+      ${
+        s.last_error
+          ? `<p class="lead-hubspot-error" role="alert">${escapeHtml(s.last_error)}</p>${button("Retry")}`
+          : button("Sync to HubSpot")
+      }
+    `;
+  },
+};
+
+const NotionSettings = {
+  status: null,
+  loadFailed: false,
+  draftToken: "",
+  connectError: "",
+  connecting: false,
+  confirmingDisconnect: false,
+  initialized: false,
+
+  get connected() {
+    return Boolean(this.status?.connected);
+  },
+
+  async load() {
+    this.init();
+    try {
+      this.status = await apiFetch("/integrations/notion", { method: "GET" });
+      this.loadFailed = false;
+      window.setIntegrationConnected("notion", this.status.connected);
+    } catch {
+      this.status = null;
+      this.loadFailed = true;
+    }
+    this.render();
+    Playbooks.render();
+  },
+
+  init() {
+    if (this.initialized) return;
+    const card = $("#notionSettingsCard");
+    if (!card) return;
+    this.initialized = true;
+    card.addEventListener("input", (event) => {
+      if (event.target.id === "notionTokenInput") this.draftToken = event.target.value;
+    });
+    card.addEventListener("keydown", (event) => {
+      if (event.target.id === "notionTokenInput" && event.key === "Enter") {
+        event.preventDefault();
+        this.connect();
+      }
+    });
+    card.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-notion-action]")?.dataset.notionAction;
+      if (action === "connect") this.connect();
+      if (action === "ask-disconnect") { this.confirmingDisconnect = true; this.render(); }
+      if (action === "cancel-disconnect") { this.confirmingDisconnect = false; this.render(); }
+      if (action === "disconnect") this.disconnect();
+    });
+  },
+
+  async connect() {
+    const token = this.draftToken.trim();
+    if (!token) {
+      this.connectError = "Paste your Notion integration token first.";
+      this.render();
+      return;
+    }
+    this.connecting = true;
+    this.connectError = "";
+    this.render();
+    try {
+      this.status = await apiFetch("/integrations/notion", {
+        method: "PUT",
+        body: JSON.stringify({ access_token: token }),
+      });
+      this.draftToken = "";
+      window.setIntegrationConnected("notion", this.status.connected);
+      showToast("Notion connected");
+      Playbooks.render();
+    } catch (error) {
+      this.connectError = error.message;
+    } finally {
+      this.connecting = false;
+      this.render();
+    }
+  },
+
+  async disconnect() {
+    try {
+      await apiFetch("/integrations/notion", { method: "DELETE" });
+      this.status = { connected: false };
+      window.setIntegrationConnected("notion", false);
+      showToast("Notion disconnected");
+      Playbooks.render();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.confirmingDisconnect = false;
+      this.render();
+    }
+  },
+
+  render() {
+    const card = $("#notionSettingsCard");
+    if (!card) return;
+    if (this.loadFailed) {
+      card.innerHTML = '<p class="email-settings-muted">Notion status unavailable. Is the API running?</p>';
+      return;
+    }
+    if (!this.status) return;
+    if (!this.status.connected) {
+      card.innerHTML = `
+        <div class="email-settings-head"><strong>Notion</strong><small>Read your messaging playbook</small></div>
+        <ol class="slack-steps">
+          <li>Go to <a href="https://www.notion.so/my-integrations" target="_blank" rel="noopener noreferrer">notion.so/my-integrations</a> and create a <strong>New integration</strong>.</li>
+          <li>Copy the <strong>Internal Integration Token</strong>.</li>
+          <li>Open your playbook page in Notion, click the <strong>...</strong> menu &gt; <strong>Connections</strong> and add your integration; it can only read pages you share, and sharing a page also shares its sub-content.</li>
+        </ol>
+        <div class="slack-connect">
+          <label for="notionTokenInput">Integration token</label>
+          <div class="slack-connect-row">
+            <input id="notionTokenInput" type="password" autocomplete="off" spellcheck="false"
+              placeholder="ntn_..." value="${escapeHtml(this.draftToken)}"
+              ${this.connecting ? "disabled" : ""} aria-describedby="notionConnectError" />
+            <button class="btn-filled" type="button" data-notion-action="connect" ${this.connecting ? "disabled" : ""}>
+              ${this.connecting ? '<span class="btn-spinner"></span>Connecting' : "Connect"}
+            </button>
+          </div>
+          <p class="field-error" id="notionConnectError" role="alert">${escapeHtml(this.connectError)}</p>
+        </div>
+        <p class="email-settings-muted">Read-only: Proscout never writes to Notion.</p>
+      `;
+      return;
+    }
+    const s = this.status;
+    card.innerHTML = `
+      <div class="email-settings-head">
+        <strong>Notion</strong>
+        <span class="email-mode-badge connected">Connected</span>
+      </div>
+      <div class="email-settings-row"><span>Workspace</span><strong>${escapeHtml(s.workspace_name || s.bot_name || "Connected workspace")}</strong></div>
+      <div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>
+      ${
+        this.confirmingDisconnect
+          ? `<div class="slack-confirm" role="group" aria-label="Confirm disconnect">
+              <span>Disconnect Notion? Saved playbooks keep working from their stored copy.</span>
+              <button class="btn-danger" type="button" data-notion-action="disconnect">Disconnect</button>
+              <button class="btn-ghost" type="button" data-notion-action="cancel-disconnect">Cancel</button>
+            </div>`
+          : `<div class="slack-actions">
+              <button class="btn-ghost" type="button" data-notion-action="ask-disconnect">Disconnect</button>
+            </div>`
+      }
+      <p class="email-settings-muted">Read-only: Proscout never writes to Notion. Manage playbooks under Settings &gt; Playbooks.</p>
+    `;
+  },
+};
+
+const PLAYBOOK_ADD_STEPS = ["Reading your Notion page...", "Extracting value props and proof points...", "Saving playbook..."];
+
+function plural(count, word, many = `${word}s`) {
+  return `${count} ${count === 1 ? word : many}`;
+}
+
+const Playbooks = {
+  items: [],
+  loaded: false,
+  loadFailed: false,
+  busy: {},
+  confirmingRemove: null,
+  initialized: false,
+  pages: [],
+  nextCursor: null,
+  searching: false,
+  searchError: "",
+  searchTimer: null,
+  searchSeq: 0,
+  adding: null,
+  addStep: 0,
+  addTimer: null,
+  addError: "",
+
+  async load() {
+    this.init();
+    try {
+      this.items = (await apiFetch("/playbooks", { method: "GET" })) || [];
+      this.loadFailed = false;
+    } catch {
+      this.loadFailed = true;
+    }
+    this.loaded = true;
+    this.render();
+  },
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+    const onClick = (event) => {
+      const el = event.target.closest("[data-playbook-action]");
+      if (!el) {
+        if (event.target.classList?.contains("modal-overlay")) this.closeModals();
+        return;
+      }
+      const { playbookAction: action, id } = el.dataset;
+      if (action === "open-add") this.openAdd();
+      if (action === "close-add" || action === "close-preview") this.closeModals();
+      if (action === "goto-integrations") setSettingsPanel("integrations");
+      if (action === "add") this.add(id);
+      if (action === "more") this.search(true);
+      if (action === "preview") this.preview(id);
+      if (action === "sync") this.sync(id);
+      if (action === "ask-remove") { this.confirmingRemove = id; this.render(); }
+      if (action === "cancel-remove") { this.confirmingRemove = null; this.render(); }
+      if (action === "remove") this.remove(id);
+    };
+    ["#playbooksPanel", "#playbookAddModal", "#playbookPreviewModal"].forEach((sel) => $(sel)?.addEventListener("click", onClick));
+    $("#playbookSearchInput")?.addEventListener("input", () => {
+      window.clearTimeout(this.searchTimer);
+      this.searchTimer = window.setTimeout(() => this.search(false), 300);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !this.adding) this.closeModals();
+    });
+  },
+
+  closeModals() {
+    if (this.adding) return; // keep the progress visible until the add finishes
+    $("#playbookAddModal")?.setAttribute("hidden", "");
+    $("#playbookPreviewModal")?.setAttribute("hidden", "");
+  },
+
+  render() {
+    const panel = $("#playbooksPanel");
+    if (!panel || !this.loaded) return;
+    if (this.loadFailed) {
+      panel.innerHTML = '<p class="email-settings-muted">Playbooks unavailable. Is the API running?</p>';
+      return;
+    }
+    const connected = NotionSettings.connected;
+    if (!connected && !this.items.length) {
+      panel.innerHTML = `
+        <div class="playbooks-empty">
+          <strong>Connect Notion first</strong>
+          <p>Playbooks are read from a Notion page you share with Proscout.</p>
+          <button class="btn-outline" type="button" data-playbook-action="goto-integrations">Go to Integrations</button>
+        </div>`;
+      return;
+    }
+    const addButton = `<button class="btn-filled" type="button" data-playbook-action="open-add" ${connected ? "" : "disabled"}>Add playbook</button>`;
+    const header = `
+      <div class="playbooks-toolbar">
+        ${addButton}
+        ${connected ? "" : '<small class="email-settings-muted">Notion is disconnected. Saved playbooks still work from their stored copy; <button class="link-button" type="button" data-playbook-action="goto-integrations">reconnect</button> to add or sync.</small>'}
+      </div>`;
+    const list = this.items.length
+      ? this.items.map((item) => this.cardTemplate(item)).join("")
+      : '<p class="email-settings-muted">No playbooks yet. Click Add playbook and pick the Notion page you shared.</p>';
+    panel.innerHTML = header + `<div class="playbook-list">${list}</div>`;
+  },
+
+  cardTemplate(item) {
+    const id = escapeHtml(item.id);
+    const url = safeExternalUrl(item.url);
+    const title = escapeHtml(item.title || "Untitled");
+    const counts = item.digest_counts || {};
+    const chips = item.digest_ok
+      ? [
+          plural(counts.value_props || 0, "value prop"),
+          plural(counts.proof_points || 0, "proof point"),
+          plural(counts.tone_rules || 0, "tone rule"),
+          plural(counts.objections || 0, "objection"),
+        ].map((text) => `<span class="playbook-chip">${escapeHtml(text)}</span>`).join("")
+      : '<span class="playbook-chip warn">No digest yet: writers use the raw page text</span>';
+    const campaigns = item.campaigns || [];
+    const used = campaigns.length
+      ? `Used by: ${campaigns.map((c) => escapeHtml(c.name)).join(", ")}`
+      : "Not attached to a campaign";
+    const busy = this.busy[item.id];
+    const actions =
+      this.confirmingRemove === item.id
+        ? `<div class="slack-confirm" role="group" aria-label="Confirm remove">
+            <span>Remove this playbook? Campaigns using it will write without one.</span>
+            <button class="btn-danger" type="button" data-playbook-action="remove" data-id="${id}">Remove</button>
+            <button class="btn-ghost" type="button" data-playbook-action="cancel-remove">Cancel</button>
+          </div>`
+        : `<div class="slack-actions">
+            <button class="btn-outline" type="button" data-playbook-action="preview" data-id="${id}">Preview</button>
+            <button class="btn-outline" type="button" data-playbook-action="sync" data-id="${id}" ${busy ? "disabled" : ""}>
+              ${busy === "sync" ? '<span class="btn-spinner"></span>Syncing' : "Sync now"}
+            </button>
+            <button class="btn-ghost" type="button" data-playbook-action="ask-remove" data-id="${id}">Remove</button>
+          </div>`;
+    const meta = [
+      item.char_count != null ? `${Number(item.char_count).toLocaleString()} chars` : "",
+      item.last_synced_at ? `Synced ${escapeHtml(Leads.timeAgo(item.last_synced_at))}` : "Not synced yet",
+    ].filter(Boolean).join(" &middot; ");
+    return `
+      <article class="playbook-card" data-playbook-id="${id}">
+        <div class="playbook-card-head">
+          ${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : `<strong>${title}</strong>`}
+          <small>${meta}</small>
+        </div>
+        ${item.truncated ? '<p class="playbook-warn">This page is long; only the first part was read. Keep the playbook to one page.</p>' : ""}
+        <div class="playbook-chips">${chips}</div>
+        <p class="playbook-used">${used}</p>
+        ${item.last_error ? `<p class="playbook-error" role="alert">${escapeHtml(item.last_error)}</p>` : ""}
+        ${actions}
+      </article>`;
+  },
+
+  openAdd() {
+    this.addError = "";
+    this.pages = [];
+    this.nextCursor = null;
+    const input = $("#playbookSearchInput");
+    if (input) input.value = "";
+    $("#playbookAddModal")?.removeAttribute("hidden");
+    input?.focus();
+    this.search(false);
+  },
+
+  async search(more) {
+    const seq = ++this.searchSeq;
+    const q = ($("#playbookSearchInput")?.value || "").trim();
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (more && this.nextCursor) params.set("cursor", this.nextCursor);
+    this.searching = true;
+    this.searchError = "";
+    if (!more) this.pages = [];
+    this.renderPages();
+    try {
+      const result = await apiFetch(`/notion/pages${params.toString() ? `?${params}` : ""}`, { method: "GET" });
+      if (seq !== this.searchSeq) return;
+      this.pages = more ? this.pages.concat(result.items || []) : result.items || [];
+      this.nextCursor = result.next_cursor || null;
+    } catch (error) {
+      if (seq !== this.searchSeq) return;
+      this.searchError = error.message;
+    }
+    this.searching = false;
+    this.renderPages();
+  },
+
+  renderPages() {
+    const list = $("#playbookPageList");
+    if (!list) return;
+    const parts = [];
+    if (this.addError) parts.push(`<p class="playbook-error" role="alert">${escapeHtml(this.addError)}</p>`);
+    if (this.searchError) parts.push(`<p class="playbook-error" role="alert">${escapeHtml(this.searchError)}</p>`);
+    if (!this.pages.length && !this.searching && !this.searchError) {
+      parts.push('<p class="playbook-empty-search">No pages found. Share your playbook page with the integration in Notion (... &gt; Connections), then search again.</p>');
+    }
+    parts.push(
+      this.pages
+        .map((page) => {
+          const id = escapeHtml(page.id);
+          const adding = this.adding === page.id;
+          const button = page.already_added
+            ? '<span class="playbook-added">Added</span>'
+            : `<button class="btn-outline" type="button" data-playbook-action="add" data-id="${id}" ${this.adding ? "disabled" : ""}>${
+                adding ? '<span class="btn-spinner"></span>Adding' : "Add"
+              }</button>`;
+          return `
+            <div class="playbook-page-row">
+              <div>
+                <strong>${escapeHtml(page.title || "Untitled")}</strong>
+                <small>${adding ? escapeHtml(PLAYBOOK_ADD_STEPS[this.addStep % PLAYBOOK_ADD_STEPS.length]) : `Edited ${escapeHtml(Leads.timeAgo(page.last_edited_time))}`}</small>
+              </div>
+              ${button}
+            </div>`;
+        })
+        .join("")
+    );
+    if (this.searching) parts.push('<p class="email-settings-muted"><span class="btn-spinner"></span>Searching Notion...</p>');
+    else if (this.nextCursor) parts.push('<button class="btn-ghost" type="button" data-playbook-action="more">Load more</button>');
+    list.innerHTML = parts.join("");
+  },
+
+  async add(pageId) {
+    if (this.adding || !pageId) return;
+    this.adding = pageId;
+    this.addStep = 0;
+    this.addError = "";
+    this.renderPages();
+    this.addTimer = window.setInterval(() => {
+      this.addStep = Math.min(this.addStep + 1, PLAYBOOK_ADD_STEPS.length - 1);
+      this.renderPages();
+    }, 2000);
+    try {
+      const created = await apiFetch("/playbooks", { method: "POST", body: JSON.stringify({ page_id: pageId }) });
+      this.items = [created, ...this.items.filter((item) => item.id !== created.id)];
+      this.pages = this.pages.map((page) => (page.id === pageId ? { ...page, already_added: true } : page));
+      this.adding = null;
+      this.closeModals();
+      this.render();
+      showToast(created.last_error ? `Playbook added with a warning: ${created.last_error}` : "Playbook added", null, created.last_error ? { error: true } : undefined);
+    } catch (error) {
+      this.addError = error.message;
+    } finally {
+      window.clearInterval(this.addTimer);
+      this.adding = null;
+      this.renderPages();
+    }
+  },
+
+  async sync(id) {
+    if (!id || this.busy[id]) return;
+    this.busy[id] = "sync";
+    this.render();
+    try {
+      const updated = await apiFetch(`/playbooks/${id}/sync?force=true`, { method: "POST" });
+      this.items = this.items.map((item) => (item.id === id ? updated : item));
+      if (updated.last_error) showToast(updated.last_error, null, { error: true });
+      else showToast("Playbook synced");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      delete this.busy[id];
+      this.render();
+    }
+  },
+
+  async remove(id) {
+    try {
+      await apiFetch(`/playbooks/${id}`, { method: "DELETE" });
+      this.items = this.items.filter((item) => item.id !== id);
+      showToast("Playbook removed");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.confirmingRemove = null;
+      this.render();
+    }
+  },
+
+  async preview(id) {
+    const body = $("#playbookPreviewBody");
+    const title = $("#playbookPreviewTitle");
+    if (!body) return;
+    body.innerHTML = '<p class="email-settings-muted"><span class="btn-spinner"></span>Loading...</p>';
+    $("#playbookPreviewModal")?.removeAttribute("hidden");
+    try {
+      const pb = await apiFetch(`/playbooks/${id}`, { method: "GET" });
+      if (title) title.textContent = pb.title || "Playbook";
+      const d = pb.digest || {};
+      const list = (items) => (items || []).length ? `<ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>` : "";
+      const sections = [
+        ["Product", d.product_summary ? `<p>${escapeHtml(d.product_summary)}</p>` : ""],
+        ["Value props", list(d.value_props)],
+        ["Proof points", list(d.proof_points)],
+        ["Tone rules", list(d.tone_rules)],
+        ["Objections and answers", (d.objection_handling || []).length
+          ? `<dl>${d.objection_handling.map((o) => `<dt>${escapeHtml(o.objection)}</dt><dd>${escapeHtml(o.response || "")}</dd>`).join("")}</dl>` : ""],
+        ["Do", list(d.dos)],
+        ["Don't", list(d.donts)],
+        ["Never claim", list(d.banned_claims)],
+        ["CTA", d.cta_style ? `<p>${escapeHtml(d.cta_style)}</p>` : ""],
+      ].filter(([, html]) => html);
+      body.innerHTML = `
+        ${pb.digest ? "" : '<p class="playbook-warn">No digest yet. The writers use the raw page text below.</p>'}
+        ${sections.map(([label, html]) => `<section class="playbook-section"><h3>${escapeHtml(label)}</h3>${html}</section>`).join("")}
+        <details class="playbook-raw">
+          <summary>Raw text${pb.char_count > 1500 ? " (first 1,500 characters)" : ""}</summary>
+          <pre>${escapeHtml(pb.content_preview || "")}</pre>
+        </details>`;
+    } catch (error) {
+      body.innerHTML = `<p class="playbook-error">${escapeHtml(error.message)}</p>`;
+    }
+  },
+};
+
+// The Playbook select in the campaign EDIT modal (not the create wizard).
+const CampaignPlaybookField = {
+  campaignId: null,
+  original: "",
+  ready: false,
+
+  async open(campaign) {
+    const field = $("#campaignPlaybookField");
+    const select = $("#campaignPlaybook");
+    if (!field || !select) return;
+    this.campaignId = campaign?.id || null;
+    this.ready = false;
+    field.removeAttribute("hidden");
+    select.disabled = true;
+    select.innerHTML = '<option value="">Loading...</option>';
+    try {
+      const [list, current] = await Promise.all([
+        apiFetch("/playbooks", { method: "GET" }),
+        apiFetch(`/campaigns/${this.campaignId}/playbook`, { method: "GET" }),
+      ]);
+      if (campaign?.id !== this.campaignId) return;
+      const options = ['<option value="">None</option>']
+        .concat((list || []).map((pb) => `<option value="${escapeHtml(pb.id)}">${escapeHtml(pb.title || "Untitled")}</option>`));
+      select.innerHTML = options.join("");
+      this.original = current?.playbook?.id || "";
+      select.value = this.original;
+      select.disabled = false;
+      this.ready = true;
+    } catch {
+      select.innerHTML = '<option value="">Playbooks unavailable</option>';
+    }
+  },
+
+  async save(campaignId) {
+    const select = $("#campaignPlaybook");
+    if (!this.ready || !select || campaignId !== this.campaignId) return;
+    const value = select.value || "";
+    if (value === this.original) return;
+    try {
+      await apiFetch(`/campaigns/${campaignId}/playbook`, {
+        method: "PUT",
+        body: JSON.stringify({ playbook_id: value || null }),
+      });
+      this.original = value;
+      Playbooks.load();
+    } catch (error) {
+      showToast(`Campaign saved, but the playbook was not: ${error.message}`, null, { error: true });
+    }
   },
 };
 
@@ -2805,6 +4073,7 @@ const LeadMessages = {
     const lead = this.lead;
     const hasContact = Boolean(lead?.contact_name);
     const initial = this.items.filter((m) => Number(m.step || 0) === 0);
+    const drafts = initial.filter((m) => m.direction !== "inbound");
     const label = this.generating
       ? '<span class="btn-spinner"></span>Writing drafts'
       : initial.some((m) => !isSentMessage(m))
@@ -2816,6 +4085,7 @@ const LeadMessages = {
         <button class="btn-outline" type="button" data-msg-action="generate" ${hasContact && !this.generating ? "" : "disabled"}>${label}</button>
       </div>
       ${hasContact ? "" : '<p class="msg-hint">Research this lead to find a contact before writing emails.</p>'}
+      ${this.playbookLine(drafts)}
     `;
     const list = initial.length
       ? `<div class="msg-list">${initial.map((m) => this.cardTemplate(m)).join("")}</div>`
@@ -2824,7 +4094,16 @@ const LeadMessages = {
     LeadSequence.render();
   },
 
+  playbookLine(initial) {
+    if (!initial.length) return "";
+    const playbook = initial.map((m) => m.meta?.playbook).find(Boolean);
+    return `<p class="msg-playbook">${
+      playbook ? `Written with playbook: ${escapeHtml(playbook.title || "Untitled")}` : "No playbook attached to this campaign"
+    }</p>`;
+  },
+
   cardTemplate(message) {
+    if (message.direction === "inbound") return inboundReplyCard(message);
     const id = escapeHtml(message.id);
     const sent = isSentMessage(message);
     const variant = message.variant ? `Variant ${escapeHtml(message.variant)}` : "Email";
@@ -2844,7 +4123,12 @@ const LeadMessages = {
 
     let actions = "";
     if (sent) {
-      actions = `<p class="msg-sent-line">Sent ${escapeHtml(Leads.timeAgo(message.sent_at))} to ${escapeHtml(message.sent_to || "")}</p>`;
+      actions = `
+        <p class="msg-sent-line">Sent ${escapeHtml(Leads.timeAgo(message.sent_at))} to ${escapeHtml(message.sent_to || "")}${message.send_mode === "test" ? " (test mode)" : ""}</p>
+        ${deliveryLine(message)}
+        ${deliveryProblem(message)}
+        ${simulateControls(message)}
+      `;
     } else if (message.status === "approved") {
       const configured = EmailState.status ? EmailState.status.configured : true;
       const sendButton =
@@ -2873,10 +4157,20 @@ const LeadMessages = {
         <div class="msg-card-head"><span class="msg-variant">${variant}</span>${messageStatusPill(message)}</div>
         <strong class="msg-subject">${escapeHtml(message.subject || "(no subject)")}</strong>
         <p class="msg-body">${escapeHtml(message.body || "")}</p>
+        ${historyUsedLine(message)}
+        ${this.claimsNote(message, sent)}
         ${error}
         <div class="msg-actions">${actions}</div>
       </article>
     `;
+  },
+
+  claimsNote(message, sent) {
+    const issues = sent ? [] : (message.meta?.quality_issues || []).filter(Boolean);
+    if (!issues.length) return "";
+    return `<div class="msg-claims" role="note"><strong>Check before sending</strong><ul>${issues
+      .map((issue) => `<li>${escapeHtml(issue)}</li>`)
+      .join("")}</ul></div>`;
   },
 
   replaceItem(updated) {
@@ -3017,6 +4311,32 @@ const LeadMessages = {
     }
   },
 
+  async simulate(id, button) {
+    const box = button.closest(".msg-sim");
+    const event = box?.querySelector(".msg-sim-event")?.value;
+    const treatAsLive = Boolean(box?.querySelector(".msg-sim-treat-live")?.checked);
+    if (!event) return;
+    button.disabled = true;
+    try {
+      const result = await apiFetch("/dev/webhooks/resend/simulate", {
+        method: "POST",
+        body: JSON.stringify({ message_id: id, event, treat_as_live: treatAsLive }),
+      });
+      const actions = (result.actions || []).filter((a) => a !== "test_mode_no_side_effects");
+      const note = (result.actions || []).includes("test_mode_no_side_effects")
+        ? " (test mode: no suppression)"
+        : actions.length
+          ? ` (${actions.join(", ").replace(/_/g, " ")})`
+          : "";
+      showToast(`Simulated ${event.replace("_", " ")}: status ${result.status_after || "unchanged"}${note}`);
+      await Promise.all([this.load(), LeadSequence.load(this.leadId)]);
+      this.render();
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+      button.disabled = false;
+    }
+  },
+
   init() {
     if (this.initialized) return;
     $("#leadTabMessages")?.addEventListener("click", (event) => {
@@ -3029,6 +4349,7 @@ const LeadMessages = {
       if (action === "delete") this.remove(id);
       if (action === "send") this.openSend(id);
       if (action === "save-edit") this.saveEdit(id);
+      if (action === "simulate") this.simulate(id, button);
       if (action === "edit") {
         this.editingId = id;
         this.render();
@@ -3095,11 +4416,12 @@ const MessagesPage = {
       <div class="campaign-table-wrap">
         <table class="campaign-table messages-table">
           <thead>
-            <tr><th>Lead</th><th>Step</th><th>Subject</th><th>Status</th><th>Date</th><th>Actions</th></tr>
+            <tr><th>Lead</th><th>Step</th><th>Subject</th><th>Status</th><th>Engagement</th><th>Date</th><th>Actions</th></tr>
           </thead>
           <tbody>
             ${this.items
               .map((m) => {
+                if (m.direction === "inbound") return inboundReplyRow(m);
                 const sent = isSentMessage(m);
                 const when = sent ? m.sent_at : m.created_at;
                 const detail = sent && m.sent_to ? `<small>to ${escapeHtml(m.sent_to)}</small>` : "";
@@ -3109,6 +4431,7 @@ const MessagesPage = {
                     <td><span class="msg-step-label">${escapeHtml(messageStepLabel(m))}</span></td>
                     <td>${escapeHtml(truncate(m.subject || "(no subject)", 70))}${m.variant && Number(m.step || 0) === 0 ? `<small>Variant ${escapeHtml(m.variant)}</small>` : ""}</td>
                     <td>${messageStatusPill(m)}${detail}</td>
+                    <td>${m.open_count ? `<span title="${escapeHtml(OPENS_TOOLTIP)}">${escapeHtml(engagementText(m))}</span>` : escapeHtml(engagementText(m) || "-")}</td>
                     <td>${escapeHtml(Leads.timeAgo(when))}</td>
                     <td>${
                       sent || m.status === "cancelled" || Number(m.step || 0) >= 1
@@ -3217,6 +4540,8 @@ const LeadSequence = {
     if (sequence.status === "awaiting_approval") return "Waiting for your approval";
     if (sequence.status === "active") return "Running";
     if (sequence.status === "completed") return "Completed";
+    if (sequence.stop_reason === "bounced") return "Stopped: email bounced";
+    if (sequence.stop_reason === "complained") return "Stopped: spam complaint";
     return `Stopped: ${String(sequence.stop_reason || "manual").replace(/_/g, " ")}`;
   },
 
@@ -3682,6 +5007,1054 @@ const FollowupReview = {
   },
 };
 
+const SIGNAL_SCAN_STEPS = [
+  "Planning searches from your ICP...",
+  "Searching funding news...",
+  "Searching job boards...",
+  "Checking evidence...",
+  "Scoring fit...",
+];
+const SIGNAL_CAMPAIGN_KEY = "proscout_signal_campaign";
+const SIGNAL_TYPE_LABELS = { funding: "Funding", hiring: "Hiring", news: "News" };
+const SIGNAL_STRENGTH_LABELS = { high: "High", medium: "Medium", low: "Low" };
+const SIGNAL_PAGE_SIZE = 50;
+
+const Signals = {
+  initialized: false,
+  loaded: false,
+  loadFailed: false,
+  campaigns: [],
+  campaignId: localStorage.getItem(SIGNAL_CAMPAIGN_KEY) || "",
+  tab: "new",
+  items: [],
+  total: 0,
+  counts: { new: 0, approved: 0, dismissed: 0 },
+  budget: null,
+  settings: null,
+  scanning: false,
+  scanTimer: null,
+  scanStep: 0,
+  lastResult: null,
+  busy: {},
+  domainErrors: {},
+  expanded: new Set(),
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+    $("#signalCampaignSelect")?.addEventListener("change", (event) => this.selectCampaign(event.target.value));
+    $("#btnSignalScan")?.addEventListener("click", () => this.scan());
+    $("#signalAutoScan")?.addEventListener("change", (event) => this.setAutoScan(event.target.checked));
+    $("#signalSampleLink")?.addEventListener("click", () => this.addSamples());
+    $("#signalLoadMore")?.addEventListener("click", () => this.loadSignals(true));
+    $("#signalTabs")?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-signal-tab]");
+      if (button) this.setTab(button.dataset.signalTab);
+    });
+    $("#signalList")?.addEventListener("click", (event) => {
+      const el = event.target.closest("[data-signal-action]");
+      if (!el) return;
+      const { signalAction: action, id } = el.dataset;
+      if (action === "approve") this.approve(id);
+      if (action === "approve-run") this.approveAndRun(id);
+      if (action === "dismiss") this.act(id, "dismiss", "Signal dismissed");
+      if (action === "restore") this.act(id, "restore", "Signal restored");
+      if (action === "view-lead") this.openLead(el.dataset.leadId);
+      if (action === "goto-campaigns") setSection("campaigns");
+      if (action === "toggle-quote") this.toggleQuote(id);
+    });
+    $("#signalList")?.addEventListener("input", (event) => {
+      const id = event.target.dataset?.signalDomain;
+      if (id && this.domainErrors[id]) {
+        delete this.domainErrors[id];
+        event.target.closest(".signal-domain-field")?.classList.remove("has-error");
+        const msg = event.target.closest(".signal-card")?.querySelector(".signal-domain-error");
+        if (msg) msg.hidden = true;
+      }
+    });
+  },
+
+  async load() {
+    this.init();
+    const [campaigns, budget] = await Promise.all([
+      apiFetch("/campaigns", { method: "GET" }).catch(() => null),
+      apiFetch("/signals/budget", { method: "GET" }).catch(() => null),
+    ]);
+    this.loadFailed = campaigns === null;
+    this.campaigns = campaigns || [];
+    this.budget = budget;
+    if (this.campaignId && !this.campaigns.some((c) => c.id === this.campaignId)) {
+      this.campaignId = "";
+      localStorage.removeItem(SIGNAL_CAMPAIGN_KEY);
+    }
+    await Promise.all([this.loadSignals(false), this.loadSettings()]);
+    this.loaded = true;
+    this.renderControls();
+  },
+
+  async loadSignals(append = false) {
+    const params = new URLSearchParams({ status: this.tab, limit: String(SIGNAL_PAGE_SIZE), offset: String(append ? this.items.length : 0) });
+    if (this.campaignId) params.set("campaign_id", this.campaignId);
+    try {
+      const data = await apiFetch(`/signals?${params}`, { method: "GET" });
+      this.items = append ? this.items.concat(data.items) : data.items;
+      this.total = data.total;
+      this.counts = data.counts;
+      this.loadFailed = false;
+    } catch {
+      if (!append) this.items = [];
+      this.loadFailed = true;
+    }
+    this.renderTabs();
+    this.renderList();
+    await this.loadBadge();
+  },
+
+  async loadSettings() {
+    this.settings = null;
+    if (!this.campaignId) return;
+    try {
+      this.settings = await apiFetch(`/campaigns/${this.campaignId}/signal-settings`, { method: "GET" });
+    } catch {
+      this.settings = null;
+    }
+  },
+
+  async loadBudget() {
+    try {
+      this.budget = await apiFetch("/signals/budget", { method: "GET" });
+    } catch {
+      // keep the previous numbers
+    }
+  },
+
+  async loadBadge() {
+    let count = this.counts.new;
+    if (this.campaignId || !this.loaded) {
+      try {
+        const data = await apiFetch("/signals?status=new&limit=1", { method: "GET" });
+        count = data.counts.new;
+      } catch {
+        return;
+      }
+    }
+    const badge = $("#signalNavBadge");
+    if (!badge) return;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.hidden = !count;
+  },
+
+  selectedCampaign() {
+    return this.campaigns.find((c) => c.id === this.campaignId) || null;
+  },
+
+  async selectCampaign(id) {
+    this.campaignId = id;
+    if (id) localStorage.setItem(SIGNAL_CAMPAIGN_KEY, id);
+    else localStorage.removeItem(SIGNAL_CAMPAIGN_KEY);
+    this.lastResult = null;
+    this.expanded.clear();
+    await Promise.all([this.loadSignals(false), this.loadSettings()]);
+    this.renderControls();
+  },
+
+  setTab(tab) {
+    if (!["new", "approved", "dismissed"].includes(tab) || tab === this.tab) return;
+    this.tab = tab;
+    this.expanded.clear();
+    this.loadSignals(false);
+  },
+
+  renderControls() {
+    const select = $("#signalCampaignSelect");
+    if (select) {
+      select.innerHTML = '<option value="">All campaigns</option>' + this.campaigns
+        .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
+        .join("");
+      select.value = this.campaignId;
+    }
+    const budget = this.budget;
+    const maxPerScan = budget?.max_per_scan ?? 4;
+    const campaign = this.selectedCampaign();
+    const hasIcp = Boolean((campaign?.icp_description || "").trim());
+    const overBudget = budget ? budget.used_today + maxPerScan > budget.daily_cap : false;
+
+    const scanButton = $("#btnSignalScan");
+    const scanHint = $("#signalScanHint");
+    if (scanButton) {
+      scanButton.disabled = this.scanning || !campaign || !hasIcp || (budget && !budget.tavily_configured) || overBudget;
+      scanButton.textContent = this.scanning ? "Scanning..." : "Scan now";
+    }
+    if (scanHint) {
+      let hint = `Uses up to ${maxPerScan} Tavily credits`;
+      if (budget && !budget.tavily_configured) hint = "Add TAVILY_API_KEY to .env to scan";
+      else if (!campaign) hint = `Choose a campaign to scan. ${hint}`;
+      else if (!hasIcp) hint = "Add an ICP to this campaign first";
+      else if (overBudget) hint = "Daily search budget reached. Resets at midnight UTC.";
+      scanHint.textContent = hint;
+    }
+
+    const budgetLine = $("#signalBudgetLine");
+    if (budgetLine) {
+      budgetLine.hidden = !budget;
+      if (budget) budgetLine.textContent = `${budget.used_today} of ${budget.daily_cap} searches used today`;
+    }
+
+    const autoField = $("#signalAutoField");
+    const autoInput = $("#signalAutoScan");
+    const autoHint = $("#signalAutoHint");
+    if (autoField) autoField.hidden = !campaign;
+    if (autoInput) {
+      autoInput.checked = Boolean(this.settings?.auto_scan);
+      autoInput.disabled = !this.settings || !hasIcp;
+    }
+    if (autoHint) {
+      autoHint.textContent = budget && !budget.autoscan_enabled
+        ? "Auto-scan is turned off on this server (SIGNAL_AUTOSCAN_ENABLED)"
+        : `Scans once a day, up to ${maxPerScan} credits per scan`;
+    }
+
+    const sample = $("#signalSampleLink");
+    if (sample) sample.hidden = !budget?.dev_mode;
+
+    this.renderLastScan();
+  },
+
+  renderLastScan() {
+    const line = $("#signalLastScan");
+    if (!line) return;
+    const last = this.settings?.last_scan;
+    if (!this.campaignId || !last) {
+      line.hidden = true;
+      return;
+    }
+    line.hidden = false;
+    line.classList.toggle("is-error", last.status === "failed");
+    const when = last.finished_at ? Leads.timeAgo(last.finished_at) : "";
+    if (last.status === "running") line.textContent = "A scan is running...";
+    else if (last.status === "failed") line.textContent = `Last scan ${when} failed: ${last.error || "unknown error"}`;
+    else line.textContent = `Last scan ${when}: ${last.created ?? 0} new, ${plural(last.credits_used, "credit")}`;
+  },
+
+  renderTabs() {
+    $$("#signalTabs [data-signal-tab]").forEach((button) => {
+      const tab = button.dataset.signalTab;
+      const label = tab.charAt(0).toUpperCase() + tab.slice(1);
+      button.textContent = `${label} (${this.counts[tab] || 0})`;
+      button.classList.toggle("is-active", tab === this.tab);
+      button.setAttribute("aria-selected", tab === this.tab ? "true" : "false");
+    });
+  },
+
+  emptyTemplate() {
+    if (!this.campaigns.length) {
+      return `
+        <div class="empty-state signal-empty">
+          <strong>Create a campaign with an ICP first</strong>
+          <span>The Signal Watcher plans its searches from your campaign's ideal customer profile.</span>
+          <button class="btn-outline" type="button" data-signal-action="goto-campaigns">Go to Campaigns</button>
+        </div>`;
+    }
+    const totalAll = (this.counts.new || 0) + (this.counts.approved || 0) + (this.counts.dismissed || 0);
+    if (this.tab === "new" && this.lastResult && this.lastResult.created === 0) {
+      return `
+        <div class="empty-state signal-empty">
+          <strong>No new signals this time</strong>
+          <span>Your ICP may be too narrow, nothing recent matched it, or every company found is already in your pipeline. Try broadening the ICP or scan again in a few days.</span>
+        </div>`;
+    }
+    if (!totalAll) {
+      return `
+        <div class="empty-state signal-empty">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 14h6l-1 8 9-13h-6z" /></svg>
+          <strong>No signals yet</strong>
+          <span>Choose a campaign and click Scan now.</span>
+        </div>`;
+    }
+    const text = { new: "No new signals to review.", approved: "No approved signals yet.", dismissed: "No dismissed signals." }[this.tab];
+    return `<p class="email-settings-muted signal-empty-line">${text}</p>`;
+  },
+
+  renderList() {
+    const list = $("#signalList");
+    if (!list) return;
+    if (this.loadFailed && !this.items.length) {
+      list.innerHTML = '<p class="email-settings-muted">Signals unavailable. Is the API running?</p>';
+    } else {
+      list.innerHTML = this.items.length ? this.items.map((item) => this.cardTemplate(item)).join("") : this.emptyTemplate();
+    }
+    const more = $("#signalMore");
+    if (more) more.hidden = this.items.length >= this.total;
+  },
+
+  formatEventDate(value) {
+    if (!value) return '<span class="signal-date unknown">Date unknown</span>';
+    const date = new Date(`${value}T00:00:00`);
+    if (Number.isNaN(date.getTime())) return '<span class="signal-date unknown">Date unknown</span>';
+    const opts = { month: "short", day: "numeric" };
+    if (date.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+    return `<span class="signal-date">${escapeHtml(date.toLocaleDateString("en-US", opts))}</span>`;
+  },
+
+  cardTemplate(item) {
+    const id = escapeHtml(item.id);
+    const strength = SIGNAL_STRENGTH_LABELS[item.signal_strength] ? item.signal_strength : "low";
+    const typeLabel = SIGNAL_TYPE_LABELS[item.signal_type] || capitalize(item.signal_type || "signal");
+    const url = safeExternalUrl(item.evidence_url);
+    const quote = item.evidence_quote || "";
+    const expanded = this.expanded.has(item.id);
+    const busy = this.busy[item.id];
+    const domainError = this.domainErrors[item.id];
+
+    const domainBlock = item.company_domain
+      ? `<span class="signal-domain">${escapeHtml(item.company_domain)}</span>`
+      : item.status === "new"
+        ? `<label class="signal-domain-field ${domainError ? "has-error" : ""}">
+             <input type="text" placeholder="Add domain, e.g. acme.com" data-signal-domain="${id}" aria-label="Company domain for ${escapeHtml(item.company_name)}" autocomplete="off" />
+           </label>`
+        : '<span class="signal-domain">No domain</span>';
+
+    const points = (item.matched_icp_points || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("");
+    const why = item.fit_reason || points
+      ? `<details class="signal-why">
+           <summary>Why it fits</summary>
+           ${item.fit_reason ? `<p>${escapeHtml(item.fit_reason)}</p>` : ""}
+           ${points ? `<ul>${points}</ul>` : ""}
+         </details>`
+      : "";
+
+    let actions = "";
+    if (item.status === "new") {
+      actions = `
+        <button class="btn-filled" type="button" data-signal-action="approve" data-id="${id}" ${busy ? "disabled" : ""}>${busy === "approve" ? "Adding..." : "Approve"}</button>
+        <button class="btn-outline" type="button" data-signal-action="approve-run" data-id="${id}" ${busy ? "disabled" : ""}>${busy === "approve-run" ? "Starting..." : "Approve &amp; run"}</button>
+        <button class="btn-ghost" type="button" data-signal-action="dismiss" data-id="${id}" ${busy ? "disabled" : ""}>Dismiss</button>`;
+    } else if (item.status === "dismissed") {
+      actions = `<button class="btn-outline" type="button" data-signal-action="restore" data-id="${id}" ${busy ? "disabled" : ""}>Restore</button>`;
+    } else if (item.lead_id) {
+      actions = `<button class="btn-outline" type="button" data-signal-action="view-lead" data-id="${id}" data-lead-id="${escapeHtml(item.lead_id)}">View lead</button>`;
+    }
+
+    return `
+      <article class="signal-card" data-signal-id="${id}">
+        <div class="signal-card-head">
+          <div class="signal-company">
+            <strong>${escapeHtml(item.company_name)}</strong>
+            ${domainBlock}
+            ${item.sample ? '<span class="signal-sample">Sample</span>' : ""}
+          </div>
+          <div class="signal-tags">
+            <span class="lead-signal ${strength}"><span aria-hidden="true">&#9889;</span>${SIGNAL_STRENGTH_LABELS[strength]}</span>
+            <span class="playbook-chip signal-type ${escapeHtml(item.signal_type)}">${escapeHtml(typeLabel)}</span>
+            ${item.fit_score != null ? `<span class="playbook-chip">Fit ${escapeHtml(item.fit_score)}</span>` : ""}
+            ${item.campaign_name ? `<span class="signal-campaign">${escapeHtml(item.campaign_name)}</span>` : ""}
+          </div>
+        </div>
+        <p class="signal-trigger">${escapeHtml(item.trigger_reason)}</p>
+        <div class="signal-evidence">
+          ${quote ? `<blockquote class="${expanded ? "is-expanded" : ""}">${escapeHtml(quote)}</blockquote>` : ""}
+          ${quote.length > 160 ? `<button class="link-button signal-more-link" type="button" data-signal-action="toggle-quote" data-id="${id}">${expanded ? "show less" : "show more"}</button>` : ""}
+          <div class="signal-source">
+            ${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Source: ${escapeHtml(item.evidence_host || "link")}</a>` : "<span>Source unavailable</span>"}
+            ${this.formatEventDate(item.event_date)}
+          </div>
+        </div>
+        ${why}
+        ${domainError ? `<p class="signal-domain-error">${escapeHtml(domainError)}</p>` : ""}
+        <div class="signal-actions">${actions}</div>
+      </article>`;
+  },
+
+  toggleQuote(id) {
+    if (this.expanded.has(id)) this.expanded.delete(id);
+    else this.expanded.add(id);
+    this.renderList();
+  },
+
+  startCycling() {
+    const progress = $("#signalProgress");
+    const text = $("#signalProgressText");
+    this.scanStep = 0;
+    if (text) text.textContent = SIGNAL_SCAN_STEPS[0];
+    if (progress) progress.hidden = false;
+    window.clearInterval(this.scanTimer);
+    this.scanTimer = window.setInterval(() => {
+      this.scanStep = (this.scanStep + 1) % SIGNAL_SCAN_STEPS.length;
+      if (text) text.textContent = SIGNAL_SCAN_STEPS[this.scanStep];
+    }, 2500);
+  },
+
+  stopCycling() {
+    window.clearInterval(this.scanTimer);
+    this.scanTimer = null;
+    const progress = $("#signalProgress");
+    if (progress) progress.hidden = true;
+  },
+
+  async scan() {
+    if (this.scanning || !this.campaignId) return;
+    const campaignId = this.campaignId;
+    this.scanning = true;
+    this.lastResult = null;
+    $("#signalSummary").hidden = true;
+    this.renderControls();
+    this.startCycling();
+    try {
+      const result = await apiFetch(`/campaigns/${campaignId}/signals/scan`, { method: "POST" });
+      this.lastResult = result;
+      showToast(`Found ${plural(result.created, "new signal")}`);
+      const d = result.dropped || {};
+      const summary = $("#signalSummary");
+      if (summary) {
+        summary.textContent = `${result.duplicates || 0} already in your pipeline, ${d.unverifiable || 0} dropped (could not verify), ${d.low_fit || 0} low fit, ${d.stale || 0} too old`;
+        summary.hidden = false;
+      }
+      this.tab = "new";
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    } finally {
+      this.scanning = false;
+      this.stopCycling();
+      await Promise.all([this.loadBudget(), this.loadSettings(), this.loadSignals(false)]);
+      this.renderControls();
+    }
+  },
+
+  async setAutoScan(enabled) {
+    if (!this.campaignId) return;
+    const input = $("#signalAutoScan");
+    if (input) input.disabled = true;
+    try {
+      this.settings = await apiFetch(`/campaigns/${this.campaignId}/signal-settings`, {
+        method: "PUT",
+        body: JSON.stringify({ auto_scan: enabled }),
+      });
+      showToast(enabled ? "Auto-scan on for this campaign" : "Auto-scan off");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+    this.renderControls();
+  },
+
+  async approve(id) {
+    const item = this.items.find((i) => i.id === id);
+    if (!item || this.busy[id]) return;
+    let domain = null;
+    if (!item.company_domain) {
+      const input = $(`[data-signal-domain="${CSS.escape(id)}"]`);
+      domain = (input?.value || "").trim();
+      if (!domain) {
+        this.domainErrors[id] = "Add the company domain first";
+        this.renderList();
+        $(`[data-signal-domain="${CSS.escape(id)}"]`)?.focus();
+        return;
+      }
+    }
+    this.busy[id] = "approve";
+    this.renderList();
+    try {
+      const result = await apiFetch(`/signals/${id}/approve`, {
+        method: "POST",
+        body: JSON.stringify(domain ? { domain } : {}),
+      });
+      delete this.domainErrors[id];
+      showToast(result.created ? "Added to pipeline" : "Already in your pipeline: linked to the existing lead", {
+        label: "Open lead",
+        onClick: () => this.openLead(result.lead_id),
+      });
+    } catch (error) {
+      if (!item.company_domain) {
+        this.domainErrors[id] = error.message;
+        // keep what the user typed
+        delete this.busy[id];
+        this.renderList();
+        const input = $(`[data-signal-domain="${CSS.escape(id)}"]`);
+        if (input) input.value = domain || "";
+        return;
+      }
+      showToast(error.message, null, { error: true });
+    }
+    delete this.busy[id];
+    await this.loadSignals(false);
+  },
+
+  // Approve, then start the pipeline on the lead it created or linked.
+  approveAndRun(id) {
+    const item = this.items.find((i) => i.id === id);
+    if (!item || this.busy[id]) return;
+    let domain = null;
+    if (!item.company_domain) {
+      domain = ($(`[data-signal-domain="${CSS.escape(id)}"]`)?.value || "").trim();
+      if (!domain) {
+        this.domainErrors[id] = "Add the company domain first";
+        this.renderList();
+        $(`[data-signal-domain="${CSS.escape(id)}"]`)?.focus();
+        return;
+      }
+    }
+    PipelineConfirm.open(
+      "/pipeline/plan",
+      async () => {
+        this.busy[id] = "approve-run";
+        this.renderList();
+        let approved;
+        try {
+          approved = await apiFetch(`/signals/${id}/approve`, {
+            method: "POST",
+            body: JSON.stringify(domain ? { domain } : {}),
+          });
+          delete this.domainErrors[id];
+        } catch (error) {
+          delete this.busy[id];
+          if (!item.company_domain) this.domainErrors[id] = error.message;
+          await this.loadSignals(false);
+          throw error;
+        }
+        const openLead = { label: "Open lead", onClick: () => this.openLead(approved.lead_id) };
+        try {
+          await apiFetch(`/leads/${approved.lead_id}/pipeline/run`, {
+            method: "POST",
+            body: JSON.stringify({ trigger: "signal" }),
+          });
+          showToast("Pipeline started", openLead);
+        } catch (error) {
+          showToast(`Added to pipeline, but the run did not start: ${error.message}`, openLead, { error: true });
+        }
+        delete this.busy[id];
+        await this.loadSignals(false);
+      },
+      "Approve this signal, then research it, find a contact, build a persona and draft emails. Nothing is sent.",
+    );
+  },
+
+  async act(id, action, message) {
+    if (this.busy[id]) return;
+    this.busy[id] = action;
+    this.renderList();
+    try {
+      await apiFetch(`/signals/${id}/${action}`, { method: "POST" });
+      showToast(message);
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+    delete this.busy[id];
+    await this.loadSignals(false);
+  },
+
+  openLead(leadId) {
+    if (!leadId) return;
+    setSection("leads");
+    Leads.openPanel({ id: leadId });
+  },
+
+  async addSamples() {
+    const params = this.campaignId ? `?campaign_id=${encodeURIComponent(this.campaignId)}` : "";
+    try {
+      const result = await apiFetch(`/dev/signals/sample${params}`, { method: "POST" });
+      showToast(result.created ? `Added ${plural(result.created, "sample signal")}` : "Sample signals are already here");
+      this.tab = "new";
+      await this.loadSignals(false);
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+  },
+};
+
+const PIPELINE_TERMINAL = ["input-required", "completed", "failed", "canceled"];
+const PIPELINE_POLL_MS = 2000;
+const PIPELINE_AGENT_LABELS = {
+  orchestrator: "Orchestrator",
+  lead_researcher: "Lead Researcher",
+  contact_finder: "Contact Finder",
+  persona_builder: "Persona Builder",
+  message_writer: "Message Writer",
+  user: "You",
+};
+const PIPELINE_TRIGGER_LABELS = { manual: "Manual", signal: "Signal", resume: "Resume" };
+const PIPELINE_STATUS_LABELS = {
+  queued: "Queued",
+  running: "Running",
+  "input-required": "Needs your input",
+  completed: "Completed",
+  failed: "Failed",
+  canceled: "Canceled",
+};
+
+function formatDuration(ms) {
+  if (ms === null || ms === undefined) return "";
+  if (ms < 1000) return `${ms}ms`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+function pipelineStatusChip(status) {
+  const label = PIPELINE_STATUS_LABELS[status] || capitalize(status || "");
+  return `<span class="pipe-chip is-${escapeHtml(status || "pending")}">${escapeHtml(label)}</span>`;
+}
+
+function pipelineCreditsText(credits) {
+  const parts = [];
+  if (credits.apollo) parts.push(`Apollo ${credits.apollo}`);
+  if (credits.prospeo) parts.push(`Prospeo up to ${credits.prospeo}`);
+  if (credits.tavily) parts.push(`Tavily ${credits.tavily}`);
+  if (credits.openrouter_calls) parts.push(`AI calls ${credits.openrouter_calls}`);
+  return parts.join(", ");
+}
+
+// Confirm modal shared by the lead panel and Signals "Approve & run".
+const PipelineConfirm = {
+  onRun: null,
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+    const close = () => this.close();
+    $("#btnClosePipelineConfirm")?.addEventListener("click", close);
+    $("#btnPipelineConfirmCancel")?.addEventListener("click", close);
+    $("#pipelineConfirmModal")?.addEventListener("click", (event) => {
+      if (event.target.id === "pipelineConfirmModal") close();
+    });
+    $("#btnPipelineConfirmRun")?.addEventListener("click", async () => {
+      const button = $("#btnPipelineConfirmRun");
+      if (!this.onRun || button.disabled) return;
+      button.disabled = true;
+      button.textContent = "Starting...";
+      const run = this.onRun;
+      try {
+        await run();
+        this.close();
+      } catch (error) {
+        showToast(error.message, null, { error: true });
+        button.disabled = false;
+        button.textContent = "Run";
+      }
+    });
+  },
+
+  // planPath: /leads/{id}/pipeline/plan or /pipeline/plan (a lead not created yet)
+  async open(planPath, onRun, subtitle = null) {
+    this.init();
+    this.onRun = null;
+    const body = $("#pipelineConfirmBody");
+    const button = $("#btnPipelineConfirmRun");
+    if (subtitle) $("#pipelineConfirmSub").textContent = subtitle;
+    else $("#pipelineConfirmSub").textContent = "Research, contacts, persona and email drafts. Nothing is sent: drafts wait for your approval.";
+    body.innerHTML = '<div class="panel-empty">Loading plan...</div>';
+    button.disabled = true;
+    button.textContent = "Run";
+    $("#pipelineConfirmModal")?.removeAttribute("hidden");
+    let plan;
+    try {
+      plan = await apiFetch(planPath, { method: "GET" });
+    } catch (error) {
+      body.innerHTML = `<p class="pipeline-plan-error">${escapeHtml(error.message)}</p>`;
+      return;
+    }
+    if (plan.nothing_to_run) {
+      body.innerHTML = `<p class="pipeline-plan-nothing">${escapeHtml(plan.nothing_reason || "Nothing to run: drafts already exist")}</p>`;
+      return;
+    }
+    const steps = plan.steps
+      .map((step) => {
+        const credits = pipelineCreditsText(step.est_credits);
+        const detail = step.will_run
+          ? step.cached
+            ? "Will run · cached, no credits"
+            : `Will run${credits ? ` · ${escapeHtml(credits)}` : ""}`
+          : `Skipped: ${escapeHtml(step.skip_reason || "")}`;
+        return `<li class="${step.will_run ? "will-run" : "will-skip"}"><strong>${escapeHtml(step.label)}</strong><span>${detail}</span></li>`;
+      })
+      .join("");
+    const totals = pipelineCreditsText(plan.totals) || "No paid API calls";
+    const capped = plan.runs_today >= plan.daily_cap;
+    body.innerHTML = `
+      <ol class="pipeline-plan-steps">${steps}</ol>
+      <div class="pipeline-plan-totals"><span>Estimated credits</span><strong>${escapeHtml(totals)}</strong></div>
+      <p class="pipeline-plan-note">Estimates are upper limits; cached data costs nothing.</p>
+      <p class="pipeline-plan-budget ${capped ? "is-capped" : ""}">${plan.runs_today} of ${plan.daily_cap} runs used today${capped ? " · daily limit reached" : ""}</p>`;
+    if (!capped) {
+      this.onRun = onRun;
+      button.disabled = false;
+    }
+  },
+
+  close() {
+    $("#pipelineConfirmModal")?.setAttribute("hidden", "");
+    this.onRun = null;
+  },
+};
+
+const PipelineMessages = {
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+    const close = () => $("#agentMessagesModal")?.setAttribute("hidden", "");
+    $("#btnCloseAgentMessages")?.addEventListener("click", close);
+    $("#agentMessagesModal")?.addEventListener("click", (event) => {
+      if (event.target.id === "agentMessagesModal") close();
+    });
+  },
+
+  async open(runId) {
+    this.init();
+    if (!runId) return;
+    const log = $("#agentMessagesLog");
+    $("#agentMessagesContext").innerHTML = `Context id <code>${escapeHtml(runId)}</code>`;
+    log.innerHTML = '<div class="panel-empty">Loading...</div>';
+    $("#agentMessagesModal")?.removeAttribute("hidden");
+    try {
+      const messages = await apiFetch(`/pipeline/runs/${runId}/messages`, { method: "GET" });
+      log.innerHTML = messages.length
+        ? messages.map((m) => this.rowTemplate(m)).join("")
+        : '<div class="panel-empty">No messages yet</div>';
+    } catch (error) {
+      log.innerHTML = `<div class="panel-empty">${escapeHtml(error.message)}</div>`;
+    }
+  },
+
+  rowTemplate(m) {
+    const time = new Date(m.created_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    const text = (m.parts || []).filter((p) => p.kind === "text").map((p) => p.text).join(" ");
+    const from = PIPELINE_AGENT_LABELS[m.from_agent] || m.from_agent;
+    const to = PIPELINE_AGENT_LABELS[m.to_agent] || m.to_agent;
+    const json = JSON.stringify({ messageId: m.messageId, taskId: m.taskId, role: m.role, parts: m.parts, metadata: m.metadata }, null, 2);
+    return `
+      <article class="agent-message-row">
+        <div class="agent-message-meta">
+          <time>${escapeHtml(time)}</time>
+          <strong>${escapeHtml(from)} &rarr; ${escapeHtml(to)}</strong>
+          <span class="pipe-chip is-kind">${escapeHtml(m.kind)}</span>
+          <span class="pipe-chip is-${escapeHtml(m.state)}">${escapeHtml(m.state)}</span>
+        </div>
+        <p>${escapeHtml(text)}</p>
+        <details><summary>Parts (JSON)</summary><pre>${escapeHtml(json)}</pre></details>
+      </article>`;
+  },
+};
+
+const LeadPipeline = {
+  leadId: null,
+  run: null,
+  loaded: false,
+  pollTimer: null,
+  busy: false,
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    const panel = $("#leadDetailPanel");
+    if (!panel) return;
+    this.initialized = true;
+    panel.addEventListener("click", (event) => {
+      const el = event.target.closest("[data-pipeline-action]");
+      if (!el) return;
+      const action = el.dataset.pipelineAction;
+      if (action === "run" || action === "retry") this.confirmRun();
+      if (action === "cancel") this.cancel();
+      if (action === "continue") this.start({ contact_confirmed: true, trigger: "resume" });
+      if (action === "choose") this.scrollToContacts();
+      if (action === "open-drafts") Leads.setPanelTab("messages");
+      if (action === "messages") PipelineMessages.open(this.run?.id);
+    });
+  },
+
+  async open(lead) {
+    this.init();
+    this.stopPolling();
+    this.leadId = lead?.id || null;
+    this.run = null;
+    this.loaded = false;
+    this.render();
+    const leadId = this.leadId;
+    if (!leadId) return;
+    try {
+      const runs = await apiFetch(`/pipeline/runs?lead_id=${leadId}&limit=1`, { method: "GET" });
+      if (leadId !== this.leadId) return;
+      this.run = runs[0] || null;
+    } catch {
+      this.run = null;
+    }
+    this.loaded = true;
+    this.render();
+    if (this.run && !PIPELINE_TERMINAL.includes(this.run.status)) this.startPolling();
+  },
+
+  close() {
+    this.stopPolling();
+    this.leadId = null;
+    this.run = null;
+  },
+
+  // renderPanel() rebuilds the Overview tab; put the card back at the top each time.
+  mount() {
+    const overview = $("#leadTabOverview");
+    if (!overview) return;
+    if (!$("#leadPipelineCard")) {
+      const section = document.createElement("section");
+      section.className = "panel-section lead-pipeline";
+      section.id = "leadPipelineCard";
+      overview.prepend(section);
+    }
+    this.render();
+  },
+
+  confirmRun() {
+    const leadId = this.leadId;
+    if (!leadId) return;
+    PipelineConfirm.open(`/leads/${leadId}/pipeline/plan`, () => this.start({ trigger: "manual" }, leadId));
+  },
+
+  async start(body, leadId = this.leadId) {
+    if (!leadId || this.busy) return;
+    this.busy = true;
+    this.render();
+    try {
+      const result = await apiFetch(`/leads/${leadId}/pipeline/run`, { method: "POST", body: JSON.stringify(body) });
+      if (leadId === this.leadId) {
+        this.run = await apiFetch(`/pipeline/runs/${result.run_id}`, { method: "GET" });
+        this.startPolling();
+      }
+      showToast("Pipeline started");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+      throw error;
+    } finally {
+      this.busy = false;
+      this.render();
+    }
+  },
+
+  async cancel() {
+    if (!this.run) return;
+    try {
+      this.run = await apiFetch(`/pipeline/runs/${this.run.id}/cancel`, { method: "POST" });
+      showToast("Canceling after the current step");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
+    this.render();
+  },
+
+  startPolling() {
+    this.stopPolling();
+    this.pollTimer = window.setInterval(() => this.poll(), PIPELINE_POLL_MS);
+  },
+
+  stopPolling() {
+    if (this.pollTimer) window.clearInterval(this.pollTimer);
+    this.pollTimer = null;
+  },
+
+  async poll() {
+    const run = this.run;
+    if (!run) return this.stopPolling();
+    try {
+      const fresh = await apiFetch(`/pipeline/runs/${run.id}`, { method: "GET" });
+      if (!this.run || this.run.id !== run.id) return;
+      const changed = JSON.stringify(fresh.steps) !== JSON.stringify(this.run.steps);
+      this.run = fresh;
+      if (PIPELINE_TERMINAL.includes(fresh.status)) {
+        this.stopPolling();
+        await this.refreshLead();
+        Leads.load?.();
+      } else if (changed) {
+        // A step finished: show its output (profile, contact, persona) as it lands.
+        await this.refreshLead();
+      }
+    } catch {
+      // keep polling; a missed tick is harmless
+    }
+    this.render();
+  },
+
+  async refreshLead() {
+    const leadId = this.leadId;
+    if (!leadId || Leads.selectedLead?.id !== leadId) return;
+    try {
+      const profile = await Leads.fetchLeadProfile(leadId);
+      Leads.selectedProfile = profile;
+      Leads.selectedLead = profile.lead;
+    } catch {
+      try {
+        Leads.selectedLead = await apiFetch(`/leads/${leadId}`, { method: "GET" });
+      } catch {
+        return;
+      }
+    }
+    if (leadId !== this.leadId) return;
+    Leads.selectedAgentRuns = await Leads.fetchAgentRuns(leadId);
+    Leads.renderPanel();
+    await LeadMessages.load();
+    LeadMessages.render();
+  },
+
+  scrollToContacts() {
+    const target = $("#leadTabOverview .contact-card, #leadTabOverview .contact-empty");
+    target?.closest(".panel-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+
+  elapsed(run) {
+    const start = run.started_at || run.created_at;
+    const end = run.finished_at ? new Date(run.finished_at) : new Date();
+    return formatDuration(Math.max(0, end - new Date(start)));
+  },
+
+  stepTemplate(step, runStatus) {
+    const done = PIPELINE_TERMINAL.includes(runStatus);
+    let status = step.status;
+    if ((status === "pending" && done) || status === "not_run") status = "not_run";
+    const labels = {
+      pending: "Pending",
+      running: "Running",
+      done: `Done${step.duration_ms !== null && step.duration_ms !== undefined ? ` · ${formatDuration(step.duration_ms)}` : ""}`,
+      skipped: "Skipped",
+      failed: "Failed",
+      "input-required": "Needs input",
+      not_run: "Not run",
+    };
+    let detail = "";
+    if (status === "skipped") detail = step.reason;
+    else if (status === "failed") detail = step.error;
+    else if (status === "input-required") detail = step.reason;
+    else if (status === "done") detail = step.summary;
+    return `
+      <li class="pipe-step is-${escapeHtml(status)}">
+        <span class="pipe-step-dot" aria-hidden="true"></span>
+        <div>
+          <div class="pipe-step-head"><strong>${escapeHtml(step.label)}</strong><span class="pipe-chip is-${escapeHtml(status)}">${escapeHtml(labels[status] || status)}</span></div>
+          ${detail ? `<p>${escapeHtml(detail)}</p>` : ""}
+        </div>
+      </li>`;
+  },
+
+  bannerTemplate(run) {
+    if (run.status === "input-required") {
+      const info = run.input_required || {};
+      const buttons =
+        info.reason === "choose_contact"
+          ? `<div class="pipe-banner-actions">
+               <button class="btn-outline" type="button" data-pipeline-action="choose">Choose contact</button>
+               ${info.current_contact ? `<button class="btn-filled" type="button" data-pipeline-action="continue" ${this.busy ? "disabled" : ""}>Continue with ${escapeHtml(info.current_contact)}</button>` : ""}
+             </div>`
+          : "";
+      return `<div class="pipe-banner is-input"><strong>Needs your input</strong><p>${escapeHtml(info.message || run.summary || "")}</p>${buttons}</div>`;
+    }
+    if (run.status === "completed") {
+      return `<div class="pipe-banner is-done"><p>${escapeHtml(run.summary || "Pipeline finished")}</p>
+        <div class="pipe-banner-actions"><button class="btn-filled" type="button" data-pipeline-action="open-drafts">Open drafts</button></div></div>`;
+    }
+    if (run.status === "failed") {
+      return `<div class="pipe-banner is-failed"><strong>Pipeline failed</strong><p>${escapeHtml(run.error || "Unknown error")}</p>
+        <div class="pipe-banner-actions"><button class="btn-outline" type="button" data-pipeline-action="retry" ${this.busy ? "disabled" : ""}>Retry</button></div></div>`;
+    }
+    if (run.status === "canceled") {
+      return `<div class="pipe-banner"><p>${escapeHtml(run.summary || "Run canceled")}</p>
+        <div class="pipe-banner-actions"><button class="btn-outline" type="button" data-pipeline-action="run" ${this.busy ? "disabled" : ""}>Run pipeline</button></div></div>`;
+    }
+    return "";
+  },
+
+  render() {
+    const card = $("#leadPipelineCard");
+    if (!card) return;
+    const run = this.run;
+    const head = '<div class="pipe-card-head"><h3>Pipeline</h3>';
+    const link = run ? '<button class="link-button pipe-messages-link" type="button" data-pipeline-action="messages">View agent messages</button>' : "";
+    if (!this.loaded) {
+      card.innerHTML = `${head}</div><p class="pipe-muted">Loading...</p>`;
+      return;
+    }
+    if (!run) {
+      card.innerHTML = `${head}</div>
+        <p class="pipe-muted">Run the full pipeline: research, contacts, persona, drafts</p>
+        <button class="btn-filled pipe-run-button" type="button" data-pipeline-action="run" ${this.busy ? "disabled" : ""}>${this.busy ? "Starting..." : "Run pipeline"}</button>`;
+      return;
+    }
+    const active = !PIPELINE_TERMINAL.includes(run.status);
+    const controls = active
+      ? `<span class="pipe-elapsed">${escapeHtml(this.elapsed(run))}</span>${
+          run.cancel_requested
+            ? '<span class="pipe-muted">Canceling...</span>'
+            : '<button class="link-button" type="button" data-pipeline-action="cancel">Cancel</button>'
+        }`
+      : `<span class="pipe-elapsed">${escapeHtml(this.elapsed(run))}</span>`;
+    card.innerHTML = `${head}<div class="pipe-card-meta">${pipelineStatusChip(run.status)}${controls}</div></div>
+      ${this.bannerTemplate(run)}
+      <ol class="pipe-timeline">${run.steps.map((s) => this.stepTemplate(s, run.status)).join("")}</ol>
+      ${link}`;
+  },
+};
+
+const PipelineRuns = {
+  timer: null,
+  initialized: false,
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+    $("#pipelineRunsTable")?.addEventListener("click", (event) => {
+      const el = event.target.closest("[data-run-messages]");
+      if (el) PipelineMessages.open(el.dataset.runMessages);
+    });
+  },
+
+  start() {
+    this.init();
+    this.load();
+    if (!this.timer) this.timer = window.setInterval(() => this.load(), 10000);
+  },
+
+  stop() {
+    if (this.timer) window.clearInterval(this.timer);
+    this.timer = null;
+  },
+
+  async load() {
+    const table = $("#pipelineRunsTable");
+    if (!table) return;
+    try {
+      const [runs, budget] = await Promise.all([
+        apiFetch("/pipeline/runs?limit=20", { method: "GET" }),
+        apiFetch("/pipeline/budget", { method: "GET" }),
+      ]);
+      $("#pipelineRunsBudget").textContent = `${budget.runs_today} of ${budget.daily_cap} runs today · ${budget.running} running`;
+      table.innerHTML = runs.length ? this.tableTemplate(runs) : '<div class="panel-empty">No pipeline runs yet. Open a lead and click Run pipeline.</div>';
+    } catch (error) {
+      table.innerHTML = `<div class="panel-empty">${escapeHtml(error.message)}</div>`;
+    }
+  },
+
+  tableTemplate(runs) {
+    const rows = runs
+      .map((run) => {
+        const dots = run.steps
+          .map((s) => {
+            const status = s.status === "pending" && PIPELINE_TERMINAL.includes(run.status) ? "not_run" : s.status;
+            return `<span class="pipe-dot is-${escapeHtml(status)}" title="${escapeHtml(`${s.label}: ${status.replace("_", " ")}`)}"></span>`;
+          })
+          .join("");
+        return `
+          <tr>
+            <td><strong>${escapeHtml(run.company_name || "Lead")}</strong>${run.contact_name ? `<span>${escapeHtml(run.contact_name)}</span>` : ""}</td>
+            <td>${escapeHtml(PIPELINE_TRIGGER_LABELS[run.trigger] || run.trigger)}</td>
+            <td>${pipelineStatusChip(run.status)}</td>
+            <td><div class="pipe-dots">${dots}</div></td>
+            <td>${escapeHtml(formatDuration(run.duration_ms) || "-")}</td>
+            <td>${escapeHtml(Leads.timeAgo(run.started_at || run.created_at))}</td>
+            <td><button class="link-button" type="button" data-run-messages="${escapeHtml(run.id)}">View</button></td>
+          </tr>`;
+      })
+      .join("");
+    return `<table class="pipeline-runs-table">
+      <thead><tr><th>Lead</th><th>Trigger</th><th>Status</th><th>Steps</th><th>Duration</th><th>Started</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  },
+};
+
 function wireNavigation() {
   $$("[data-section]").forEach((link) => {
     link.addEventListener("click", (event) => {
@@ -3709,6 +6082,11 @@ function bootConsole() {
   FollowupReview.init();
   FollowupQueue.init();
   EmailState.load();
+  SlackSettings.load();
+  HubSpotSettings.load();
+  NotionSettings.load();
+  Playbooks.load();
+  Signals.loadBadge();
   checkApiHealth();
   window.setInterval(checkApiHealth, 30000);
 }

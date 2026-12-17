@@ -20,7 +20,11 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379/0"
     pinecone_api_key: str | None = None
-    pinecone_index_name: str = "proscout-conversations"
+    pinecone_index_name: str = "proscout-memory"
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
+    qdrant_path: str | None = None
+    qdrant_collection: str = "proscout-memory"
     database_url: str = "postgresql+psycopg://proscout:proscout@localhost:5432/proscout"
     neon_db_url: str | None = None
 

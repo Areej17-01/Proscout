@@ -392,7 +392,8 @@ async def console_state(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
                 "connected": configured("SLACK_BOT_TOKEN", "SLACK_PIPELINE_CHANNEL_ID"),
             },
             {"name": "Redis", "description": "Queue backend", "connected": configured("REDIS_URL")},
-            {"name": "Pinecone", "description": "Conversation memory", "connected": configured("PINECONE_API_KEY")},
+            {"name": "Pinecone", "description": "Conversation memory (cloud)", "connected": configured("PINECONE_API_KEY")},
+            {"name": "Qdrant", "description": "Conversation memory (local)", "connected": configured("QDRANT_URL", "QDRANT_PATH")},
         ],
         "runtime_controls": [
             {

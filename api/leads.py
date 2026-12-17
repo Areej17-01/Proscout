@@ -13,6 +13,7 @@ from agents.persona_builder import build_persona as run_persona_builder
 from agents.persona_builder import clear_persona_cache
 from database.connection import get_db
 from database.models import AgentRun, Campaign, Lead, LeadProfile, Message, User
+from integrations.llm_client import LLMError
 from schemas.leads import (
     AgentRunResponse,
     CSVImportResponse,
@@ -29,6 +30,7 @@ from schemas.leads import (
     PersonaResponse,
     ResearchLeadResponse,
 )
+from services.memory_service import purge_lead_vectors
 
 router = APIRouter(prefix="/api/v1/leads", tags=["leads"])
 
@@ -432,10 +434,10 @@ async def research_lead(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
         await reset_research_status(db, user.id, lead.id)
-        if str(exc).startswith("OpenRouter"):
+        if isinstance(exc, LLMError):
             code = (
                 status.HTTP_429_TOO_MANY_REQUESTS
-                if "rate limit" in str(exc)
+                if exc.rate_limited
                 else status.HTTP_503_SERVICE_UNAVAILABLE
             )
             raise HTTPException(status_code=code, detail=str(exc)) from exc
@@ -486,10 +488,10 @@ async def build_lead_persona(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
-        if str(exc).startswith("OpenRouter"):
+        if isinstance(exc, LLMError):
             code = (
                 status.HTTP_429_TOO_MANY_REQUESTS
-                if "rate limit" in str(exc)
+                if exc.rate_limited
                 else status.HTTP_503_SERVICE_UNAVAILABLE
             )
             raise HTTPException(status_code=code, detail=str(exc)) from exc
@@ -656,6 +658,7 @@ async def delete_lead(
     if lead is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
 
+    await purge_lead_vectors(user.id, lead.id)
     await db.delete(lead)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

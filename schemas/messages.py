@@ -23,6 +23,17 @@ class MessageResponse(BaseModel):
     sequence_id: UUID | None = None
     meta: dict | None = None
     created_at: datetime
+    # Delivery tracking (Feature 17)
+    delivered_at: datetime | None = None
+    opened_at: datetime | None = None
+    open_count: int = 0
+    clicked_at: datetime | None = None
+    click_count: int = 0
+    bounced_at: datetime | None = None
+    bounce_type: str | None = None
+    bounce_message: str | None = None
+    complained_at: datetime | None = None
+    last_event_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

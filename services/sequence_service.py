@@ -22,6 +22,9 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import Lead, Message, OutreachSequence
+from services.notifier import notify_bg
+from services.crm_sync import sync_bg
+from services.memory_service import OUTCOME_TEXT, memory_bg
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +193,9 @@ async def stop_sequence(db: AsyncSession, sequence: OutreachSequence, reason: st
     )
     lead_name = await db.scalar(select(Lead.company_name).where(Lead.id == sequence.lead_id))
     logger.info("[Sequence] %s stopped: %s", lead_name or sequence.lead_id, reason)
+    if reason == "unsubscribed": notify_bg("unsubscribed", None, {"lead_id": str(sequence.lead_id)})
+    if reason == "unsubscribed": sync_bg("unsubscribed", None, sequence.lead_id)
+    if reason == "unsubscribed": memory_bg("outcome", None, sequence.lead_id, "Contact unsubscribed; sequence stopped")
     return sequence
 
 
@@ -211,6 +217,9 @@ async def record_outcome(db: AsyncSession, lead: Lead, outcome: str) -> Outreach
     sequence = await open_sequence_for_lead(db, lead.id)
     if sequence is not None:
         await stop_sequence(db, sequence, outcome)
+    notify_bg("outcome", lead.user_id, {"lead_id": str(lead.id), "outcome": outcome, "stopped_sequence": sequence is not None})
+    sync_bg("outcome", lead.user_id, lead.id, outcome=outcome)
+    memory_bg("outcome", lead.user_id, lead.id, OUTCOME_TEXT[outcome], meta={"outcome": outcome})
     return sequence
 
 
