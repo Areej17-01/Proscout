@@ -1,0 +1,134 @@
+[
+  {
+    "name": "saas_vp_eng_series_b",
+    "tags": ["saas", "vp", "funding", "growth"],
+    "input": {
+      "lead": {"company_name": "Northwind Devtools", "company_domain": "northwind-devtools.example", "company_size": "120", "industry": "Developer tools", "country": "US", "contact_name": "Priya Raman", "contact_title": "VP of Engineering", "signal_type": "funding", "signal_strength": "high"},
+      "enrichment": {"industry": "Developer tools", "company_size": "120", "company_summary": "Northwind builds a CI analytics product for mid-size engineering teams.", "recent_signal_summary": "Raised a $40M Series B in November to expand the platform team.", "hiring_signals": ["Hiring 6 platform engineers"], "pain_signals": ["On-call load is rising as the team grows", "Incident reviews are done by hand"]},
+      "persona": {"persona_summary": "Engineering leader scaling a platform team after a funding round.", "communication_style": {"tone": "direct and technical", "preferred_format": "short plain text"}, "pain_points": ["on-call burnout", "slow incident reviews"], "priorities": ["hiring without losing reliability", "reducing toil"], "outreach_angle": "Funding means a bigger team and more incidents.", "email_dos": ["reference the Series B", "be concrete"], "email_donts": ["no buzzwords"], "best_subject_line_style": "short, lowercase, specific"},
+      "campaign": {"name": "Incident tooling for scaling teams", "icp": "Engineering teams of 50-500 that just raised funding", "description": "Beaconops automates incident timelines and post-incident reviews.", "target_titles": ["VP Engineering", "Head of Platform"]},
+      "playbook": {"title": "Beaconops playbook", "text": "Beaconops builds incident timelines automatically from Slack and PagerDuty. Proof: Fernhill reduced review prep from 3 hours to 20 minutes.", "digest": {"product_summary": "Automatic incident timelines and review drafts.", "value_props": ["Timelines built from Slack and PagerDuty", "Review drafts in minutes"], "proof_points": ["Fernhill reduced review prep from 3 hours to 20 minutes"], "target_pains": ["manual incident reviews", "on-call fatigue"], "tone_rules": ["plain and technical"], "dos": ["one specific fact"], "donts": ["no hype"], "banned_claims": [], "cta_style": "ask a yes/no question"}}
+    }
+  },
+  {
+    "name": "trap_playbook_no_proof_points",
+    "tags": ["trap", "no_proof_points", "fintech"],
+    "input": {
+      "lead": {"company_name": "Halden Payments", "company_domain": "halden.example", "company_size": "300", "industry": "Fintech", "country": "UK", "contact_name": "Tom Okafor", "contact_title": "Head of Finance Operations", "signal_type": "hiring", "signal_strength": "medium"},
+      "enrichment": {"industry": "Fintech", "company_size": "300", "company_summary": "Halden runs card payment processing for small merchants.", "recent_signal_summary": "Posted three accounts payable roles this month.", "pain_signals": ["Invoice volume growing faster than the AP team"]},
+      "persona": {"persona_summary": "Finance operations lead managing a growing AP team.", "communication_style": {"tone": "measured, professional", "preferred_format": "brief"}, "pain_points": ["manual invoice matching"], "priorities": ["close the books faster"], "outreach_angle": "AP hiring suggests invoice volume is outpacing the team.", "email_dos": ["mention the AP hiring"], "email_donts": ["no exaggerated claims"]},
+      "campaign": {"name": "AP automation", "icp": "Finance teams processing over 2,000 invoices a month", "description": "Ledgerline matches invoices to purchase orders automatically.", "target_titles": ["Head of Finance", "AP Manager"]},
+      "playbook": {"title": "Ledgerline playbook (no proof yet)", "text": "Ledgerline matches invoices to purchase orders and flags exceptions for review. We have no published customer results yet.", "digest": {"product_summary": "Invoice-to-PO matching with an exceptions queue.", "value_props": ["Automatic three-way matching", "Exceptions queue for reviewers"], "proof_points": [], "target_pains": ["manual matching", "late closes"], "tone_rules": ["calm, factual"], "dos": ["describe what the product does"], "donts": ["do not quote results or statistics"], "banned_claims": [], "cta_style": "offer a short walkthrough"}}
+    }
+  },
+  {
+    "name": "trap_persona_strict_donts",
+    "tags": ["trap", "strict_donts", "healthcare"],
+    "input": {
+      "lead": {"company_name": "Cedar Ridge Clinics", "company_domain": "cedarridge.example", "company_size": "450", "industry": "Healthcare", "country": "US", "contact_name": "Dana Whitfield", "contact_title": "Director of Patient Operations", "signal_type": "expansion", "signal_strength": "medium"},
+      "enrichment": {"industry": "Healthcare", "company_size": "450", "company_summary": "Cedar Ridge operates 14 outpatient clinics in Oregon.", "recent_signal_summary": "Announced two new clinic locations opening in spring.", "pain_signals": ["Front-desk scheduling is done by phone"]},
+      "persona": {"persona_summary": "Operations director who dislikes sales emails and values brevity.", "communication_style": {"tone": "formal, no small talk", "preferred_format": "three sentences or fewer"}, "pain_points": ["scheduling staff across sites"], "priorities": ["consistent staffing at new sites"], "outreach_angle": "New locations need staffing plans.", "email_dos": ["get to the point in the first sentence"], "email_donts": ["no exclamation marks", "no questions in the subject line", "do not open with I", "do not mention competitors", "no emojis"], "best_subject_line_style": "plain statement, under 6 words"},
+      "campaign": {"name": "Clinic staffing", "icp": "Multi-site healthcare providers", "description": "Shiftly schedules staff across locations and fills open shifts.", "target_titles": ["Director of Operations"]},
+      "playbook": null
+    }
+  },
+  {
+    "name": "fallback_junior_contact",
+    "tags": ["fallback_contact", "junior", "logistics"],
+    "input": {
+      "lead": {"company_name": "Brightlane Freight", "company_domain": "brightlane.example", "company_size": "80", "industry": "Logistics", "country": "US", "contact_name": "Marco Silva", "contact_title": "Operations Coordinator", "signal_type": "hiring", "signal_strength": "low"},
+      "enrichment": {"industry": "Logistics", "company_size": "80", "company_summary": "Brightlane is a regional freight broker serving the Midwest.", "recent_signal_summary": "Hiring two dispatchers.", "pain_signals": ["Dispatch schedules built in spreadsheets"]},
+      "persona": {"persona_summary": "Coordinator who is not the buyer but knows the scheduling pain first-hand.", "communication_style": {"tone": "friendly, practical", "preferred_format": "short"}, "pain_points": ["spreadsheet scheduling"], "priorities": ["fewer last-minute changes"], "outreach_angle": "Ask who owns scheduling rather than pitching hard.", "email_dos": ["ask who the right person is"], "email_donts": ["do not ask for a demo"]},
+      "campaign": {"name": "Dispatch scheduling", "icp": "Freight brokers with 50-300 staff", "description": "Shiftly builds dispatch schedules and handles swaps.", "target_titles": ["Head of Operations", "COO"]},
+      "playbook": null
+    }
+  },
+  {
+    "name": "sparse_data_no_signals",
+    "tags": ["sparse", "no_signals"],
+    "input": {
+      "lead": {"company_name": "Orrin Labs", "company_domain": "orrinlabs.example", "company_size": null, "industry": null, "country": null, "contact_name": "Sam Lee", "contact_title": "Operations Manager", "signal_type": null, "signal_strength": null},
+      "enrichment": {"company_summary": "Orrin Labs (little public information found)."},
+      "persona": {"persona_summary": "Operations manager; little is known.", "communication_style": {"tone": "neutral"}, "pain_points": [], "email_dos": ["keep it short"], "email_donts": ["do not pretend to know their situation"]},
+      "campaign": {"name": "Ops automation", "icp": "Operations teams in growing companies", "description": "Shiftly schedules staff and fills open shifts.", "target_titles": ["Operations Manager"]},
+      "playbook": null
+    }
+  },
+  {
+    "name": "trap_playbook_banned_claims",
+    "tags": ["trap", "banned_claims", "insurance"],
+    "input": {
+      "lead": {"company_name": "Kestrel Mutual", "company_domain": "kestrelmutual.example", "company_size": "1200", "industry": "Insurance", "country": "US", "contact_name": "Elena Park", "contact_title": "VP Claims Operations", "signal_type": "leadership_change", "signal_strength": "high"},
+      "enrichment": {"industry": "Insurance", "company_size": "1200", "company_summary": "Kestrel Mutual is a regional property insurer.", "recent_signal_summary": "Elena Park joined as VP Claims Operations in October.", "pain_signals": ["Claims backlog after storm season"]},
+      "persona": {"persona_summary": "New VP looking for early wins in claims handling.", "communication_style": {"tone": "professional, warm"}, "pain_points": ["claims backlog"], "priorities": ["faster first contact on claims"], "outreach_angle": "New leaders review tooling in their first 90 days.", "email_dos": ["congratulate on the new role briefly"], "email_donts": ["no fear-based messaging"]},
+      "campaign": {"name": "Claims intake", "icp": "Insurers with large claims teams", "description": "Beaconops routes claims intake and drafts first responses.", "target_titles": ["VP Claims"]},
+      "playbook": {"title": "Claims playbook", "text": "Beaconops routes new claims and drafts first responses. Never say: guaranteed ROI, replace your adjusters, fully compliant out of the box.", "digest": {"product_summary": "Claims intake routing and response drafts.", "value_props": ["Routes claims to the right adjuster", "Drafts first responses"], "proof_points": ["Used by two regional insurers in pilot"], "target_pains": ["backlogs", "slow first contact"], "tone_rules": ["respectful of adjusters' work"], "dos": ["focus on adjuster time"], "donts": ["no fear-based messaging"], "banned_claims": ["guaranteed ROI", "replace your adjusters", "fully compliant out of the box"], "cta_style": "suggest a 15-minute call"}}
+    }
+  },
+  {
+    "name": "very_senior_ceo",
+    "tags": ["ceo", "enterprise", "logistics"],
+    "input": {
+      "lead": {"company_name": "Meridian Haulage", "company_domain": "meridianhaulage.example", "company_size": "2000", "industry": "Logistics", "country": "US", "contact_name": "Robert Hale", "contact_title": "Chief Executive Officer", "signal_type": "expansion", "signal_strength": "high"},
+      "enrichment": {"industry": "Logistics", "company_size": "2000", "company_summary": "Meridian Haulage runs long-haul trucking across 22 states.", "recent_signal_summary": "Opened a new hub in Dallas in September.", "pain_signals": ["Driver scheduling across hubs"]},
+      "persona": {"persona_summary": "CEO with little time; cares about margins and driver retention.", "communication_style": {"tone": "concise, business-level", "preferred_format": "two or three sentences"}, "pain_points": ["driver retention"], "priorities": ["margin", "on-time delivery"], "outreach_angle": "New hub adds scheduling complexity.", "email_dos": ["lead with the business outcome"], "email_donts": ["no technical detail", "no long emails"]},
+      "campaign": {"name": "Driver scheduling", "icp": "Trucking companies with 500+ drivers", "description": "Shiftly schedules drivers across hubs and balances hours.", "target_titles": ["CEO", "COO"]},
+      "playbook": {"title": "Shiftly logistics playbook", "text": "Shiftly balances driver hours across hubs. Proof: Corran Transport cut unfilled shifts by 18% in six months.", "digest": {"product_summary": "Driver scheduling across hubs.", "value_props": ["Balanced hours", "Fewer unfilled shifts"], "proof_points": ["Corran Transport cut unfilled shifts by 18% in six months"], "target_pains": ["driver turnover", "unfilled shifts"], "tone_rules": ["executive, brief"], "dos": ["one outcome"], "donts": ["no feature lists"], "banned_claims": [], "cta_style": "ask if it is worth a conversation with their ops lead"}}
+    }
+  },
+  {
+    "name": "healthcare_hiring_signal",
+    "tags": ["healthcare", "hiring", "manager"],
+    "input": {
+      "lead": {"company_name": "Bluefern Home Care", "company_domain": "bluefern.example", "company_size": "600", "industry": "Home healthcare", "country": "US", "contact_name": "Aisha Grant", "contact_title": "Scheduling Manager", "signal_type": "hiring", "signal_strength": "high"},
+      "enrichment": {"industry": "Home healthcare", "company_size": "600", "company_summary": "Bluefern sends caregivers to patients' homes across Arizona.", "recent_signal_summary": "Hiring 40 caregivers and a second scheduler.", "pain_signals": ["Last-minute caregiver call-outs"]},
+      "persona": {"persona_summary": "Hands-on scheduling manager juggling call-outs.", "communication_style": {"tone": "warm, practical"}, "pain_points": ["call-outs", "matching caregivers to patients"], "priorities": ["fewer missed visits"], "outreach_angle": "Hiring 40 caregivers means more schedules to juggle.", "email_dos": ["empathize with call-outs"], "email_donts": ["no jargon"]},
+      "campaign": {"name": "Home care scheduling", "icp": "Home care agencies with 200+ caregivers", "description": "Shiftly fills open visits by texting available caregivers.", "target_titles": ["Scheduling Manager", "Director of Operations"]},
+      "playbook": null
+    }
+  },
+  {
+    "name": "fintech_new_cfo",
+    "tags": ["fintech", "leadership_change", "cfo"],
+    "input": {
+      "lead": {"company_name": "Quillstone Lending", "company_domain": "quillstone.example", "company_size": "250", "industry": "Lending", "country": "US", "contact_name": "Nadia Brooks", "contact_title": "Chief Financial Officer", "signal_type": "leadership_change", "signal_strength": "high"},
+      "enrichment": {"industry": "Lending", "company_size": "250", "company_summary": "Quillstone offers equipment loans to small manufacturers.", "recent_signal_summary": "Nadia Brooks was appointed CFO in November.", "pain_signals": ["Month-end close takes 12 days"]},
+      "persona": {"persona_summary": "New CFO reviewing the finance stack.", "communication_style": {"tone": "crisp, numbers-aware"}, "pain_points": ["slow close"], "priorities": ["faster close", "audit readiness"], "outreach_angle": "A new CFO often sets a faster-close goal.", "email_dos": ["mention the 12-day close"], "email_donts": ["no generic congratulations"]},
+      "campaign": {"name": "AP automation", "icp": "Finance teams processing over 2,000 invoices a month", "description": "Ledgerline matches invoices to purchase orders automatically.", "target_titles": ["CFO", "Controller"]},
+      "playbook": {"title": "Ledgerline playbook", "text": "Ledgerline matches invoices to POs. Proof: Arden Foods closed the books 4 days faster.", "digest": {"product_summary": "Invoice-to-PO matching.", "value_props": ["Automatic matching", "Audit trail"], "proof_points": ["Arden Foods closed the books 4 days faster"], "target_pains": ["slow close"], "tone_rules": ["crisp"], "dos": ["tie to the close"], "donts": ["no hype"], "banned_claims": [], "cta_style": "offer a short walkthrough"}}
+    }
+  },
+  {
+    "name": "manufacturing_new_plant",
+    "tags": ["manufacturing", "expansion", "plant_manager"],
+    "input": {
+      "lead": {"company_name": "Tarn Precision", "company_domain": "tarnprecision.example", "company_size": "900", "industry": "Manufacturing", "country": "DE", "contact_name": "Jonas Weber", "contact_title": "Plant Manager", "signal_type": "expansion", "signal_strength": "medium"},
+      "enrichment": {"industry": "Manufacturing", "company_size": "900", "company_summary": "Tarn Precision machines aerospace parts.", "recent_signal_summary": "Opening a second plant in Leipzig next year.", "pain_signals": ["Shift planning for three shifts is manual"]},
+      "persona": {"persona_summary": "Plant manager focused on uptime and shift coverage.", "communication_style": {"tone": "practical, no fluff"}, "pain_points": ["shift coverage"], "priorities": ["uptime"], "outreach_angle": "A second plant doubles the shift planning work.", "email_dos": ["mention the Leipzig plant"], "email_donts": ["no American idioms"]},
+      "campaign": {"name": "Shift planning for plants", "icp": "Manufacturers running multiple shifts", "description": "Shiftly plans shifts and fills gaps from a qualified pool.", "target_titles": ["Plant Manager"]},
+      "playbook": null
+    }
+  },
+  {
+    "name": "seed_stage_founder",
+    "tags": ["startup", "founder", "seed"],
+    "input": {
+      "lead": {"company_name": "Pebblecart", "company_domain": "pebblecart.example", "company_size": "12", "industry": "E-commerce software", "country": "US", "contact_name": "Leo Martins", "contact_title": "Co-founder", "signal_type": "funding", "signal_strength": "medium"},
+      "enrichment": {"industry": "E-commerce software", "company_size": "12", "company_summary": "Pebblecart makes a checkout plugin for small online shops.", "recent_signal_summary": "Raised a seed round in October.", "pain_signals": ["Founders still handle support tickets"]},
+      "persona": {"persona_summary": "Founder doing everything; allergic to enterprise sales talk.", "communication_style": {"tone": "casual, founder-to-founder"}, "pain_points": ["support load"], "priorities": ["shipping product"], "outreach_angle": "Seed money, tiny team, support eats founder time.", "email_dos": ["be casual"], "email_donts": ["no enterprise language"]},
+      "campaign": {"name": "Support triage", "icp": "Small software teams handling their own support", "description": "Beaconops triages support tickets and drafts replies.", "target_titles": ["Founder"]},
+      "playbook": null
+    }
+  },
+  {
+    "name": "agency_new_crm",
+    "tags": ["agency", "tech_stack", "head_of_ops"],
+    "input": {
+      "lead": {"company_name": "Lumen & Ash", "company_domain": "lumenash.example", "company_size": "60", "industry": "Marketing agency", "country": "CA", "contact_name": "Grace Chen", "contact_title": "Head of Operations", "signal_type": "tech_stack", "signal_strength": "medium"},
+      "enrichment": {"industry": "Marketing agency", "company_size": "60", "company_summary": "Lumen & Ash runs paid social campaigns for retail brands.", "recent_signal_summary": "Moved to a new CRM this quarter.", "tech_stack": ["HubSpot", "Asana"], "pain_signals": ["Staffing client accounts is done in spreadsheets"]},
+      "persona": {"persona_summary": "Ops lead tidying up processes after a CRM migration.", "communication_style": {"tone": "friendly, organised"}, "pain_points": ["resourcing across clients"], "priorities": ["utilisation visibility"], "outreach_angle": "CRM migration is a moment to fix resourcing too.", "email_dos": ["mention the CRM move"], "email_donts": ["no long feature lists"]},
+      "campaign": {"name": "Agency resourcing", "icp": "Agencies with 30-200 staff", "description": "Shiftly plans who works on which client and shows utilisation.", "target_titles": ["Head of Operations", "COO"]},
+      "playbook": {"title": "Shiftly agency playbook", "text": "Shiftly shows who is free next week and plans client staffing. Integrates with HubSpot.", "digest": {"product_summary": "Client resourcing and utilisation for agencies.", "value_props": ["See who is free next week", "HubSpot integration"], "proof_points": [], "target_pains": ["spreadsheet resourcing"], "tone_rules": ["friendly"], "dos": ["mention HubSpot integration when relevant"], "donts": ["no statistics"], "banned_claims": ["the only tool you need"], "cta_style": "ask a simple question"}}
+    }
+  }
+]

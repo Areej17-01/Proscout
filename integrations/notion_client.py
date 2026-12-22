@@ -1,8 +1,7 @@
-"""Read-only async client for the Notion API.
+"""Async client for the Notion API. Reads pages; create_page() is the only call that writes.
 
 Auth is an internal integration token sent as a Bearer header. The token is a
-secret: it is never logged and never put into an error message. Nothing here
-writes to Notion.
+secret: it is never logged and never put into an error message.
 
 Checked against developers.notion.com (2026-12-13):
 - Notion-Version is required on every request. NOTION_API_VERSION defaults to
@@ -13,6 +12,12 @@ Checked against developers.notion.com (2026-12-13):
   data_source objects, which are skipped.
 - Since 2026-03-11 "archived" is replaced by "in_trash"; both are checked.
 - 429 rate_limited and 529 service_overload carry Retry-After in seconds.
+
+Checked 2026-12-17 for create_page():
+- Needs the Insert content capability; without it Notion answers 403.
+- At most 100 blocks per request (more are appended with PATCH /blocks/{id}/children)
+  and 2000 characters per rich text object.
+- Creating is not idempotent, so only 429 and 529 are retried, as for every call here.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ MIN_INTERVAL_SECONDS = 1 / 3  # at most 3 requests per second per token
 MAX_RETRY_AFTER_SECONDS = 20.0
 MAX_RETRIES = 2
 RETRY_STATUSES = (429, 529)
+MAX_BLOCKS_PER_REQUEST = 100
 
 # Per-token throttle state, keyed by a hash so the token itself is not kept as a key.
 _throttle_locks: dict[str, asyncio.Lock] = {}
@@ -170,6 +176,22 @@ class NotionClient:
         if cursor:
             params["start_cursor"] = cursor
         return await self._request("GET", f"/blocks/{block_id}/children", params=params)
+
+    async def create_page(self, parent_page_id: str, title: str, blocks: list[dict[str, Any]]) -> dict[str, Any]:
+        """Create a child page. Blocks beyond the first 100 are appended in further requests."""
+        page = await self._request(
+            "POST",
+            "/pages",
+            json={
+                "parent": {"type": "page_id", "page_id": parent_page_id},
+                "properties": {"title": {"title": [{"type": "text", "text": {"content": title[:2000]}}]}},
+                "children": blocks[:MAX_BLOCKS_PER_REQUEST],
+            },
+        )
+        for start in range(MAX_BLOCKS_PER_REQUEST, len(blocks), MAX_BLOCKS_PER_REQUEST):
+            chunk = blocks[start : start + MAX_BLOCKS_PER_REQUEST]
+            await self._request("PATCH", f"/blocks/{page['id']}/children", json={"children": chunk})
+        return page
 
     @staticmethod
     def page_title(page: dict[str, Any]) -> str:

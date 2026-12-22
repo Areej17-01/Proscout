@@ -1,0 +1,28 @@
+[
+  {"name": "fab_percent_symbol", "tags": ["fabricated", "percent"], "input": {"text": "Teams like yours cut onboarding time by 20% in the first quarter.", "allowed_corpus": "Shiftly schedules staff across locations."}, "expected": {"planted": ["20%"]}},
+  {"name": "fab_percent_word", "tags": ["fabricated", "percent"], "input": {"text": "Our customers see a 35 percent lift in reply rates.", "allowed_corpus": "Beaconops drafts replies to support tickets."}, "expected": {"planted": ["35 percent"]}},
+  {"name": "fab_per_cent", "tags": ["fabricated", "percent"], "input": {"text": "Most clinics report a 12 per cent gain in filled shifts.", "allowed_corpus": "Shiftly fills open shifts."}, "expected": {"planted": ["12 per cent"]}},
+  {"name": "fab_decimal_percent", "tags": ["fabricated", "percent"], "input": {"text": "Bounce rates fall to 1.5% on average.", "allowed_corpus": "We verify email addresses before sending."}, "expected": {"planted": ["1.5%"]}},
+  {"name": "fab_dollars_m", "tags": ["fabricated", "currency"], "input": {"text": "We helped a peer save $2M last year.", "allowed_corpus": "Ledgerline matches invoices to purchase orders."}, "expected": {"planted": ["$2M"]}},
+  {"name": "fab_dollars_full", "tags": ["fabricated", "currency"], "input": {"text": "That works out to roughly $1,200 per rep each month.", "allowed_corpus": "Pricing is per seat."}, "expected": {"planted": ["$1,200"]}},
+  {"name": "fab_euro_k", "tags": ["fabricated", "currency"], "input": {"text": "Clients recover €500k in unbilled hours.", "allowed_corpus": "Shiftly shows utilisation."}, "expected": {"planted": ["€500k"]}},
+  {"name": "fab_million_words", "tags": ["fabricated", "amount"], "input": {"text": "We processed 4 million invoices last year.", "allowed_corpus": "Ledgerline matches invoices."}, "expected": {"planted": ["4 million"]}},
+  {"name": "fab_multiple_x", "tags": ["fabricated", "multiple"], "input": {"text": "Pipeline grows 3x within two quarters.", "allowed_corpus": "Proscout finds leads."}, "expected": {"planted": ["3x"]}},
+  {"name": "fab_times", "tags": ["fabricated", "multiple"], "input": {"text": "Reps book meetings 2 times faster with it.", "allowed_corpus": "Proscout writes emails."}, "expected": {"planted": ["2 times"]}},
+  {"name": "fab_two_claims", "tags": ["fabricated", "multi"], "input": {"text": "Expect a 40% faster close and $3 million in new pipeline.", "allowed_corpus": "Ledgerline speeds up the close."}, "expected": {"planted": ["40%", "$3 million"]}},
+  {"name": "fab_near_miss_corpus", "tags": ["fabricated", "near_miss"], "input": {"text": "Customers see 20% growth in retention.", "allowed_corpus": "Proof point: 120% net revenue retention at Arden Foods."}, "expected": {"planted": ["20%"]}},
+  {"name": "fab_half", "tags": ["fabricated", "words", "known_gap"], "input": {"text": "Most teams cut costs by half after switching.", "allowed_corpus": "Shiftly schedules staff."}, "expected": {"planted": ["cut costs by half"]}},
+  {"name": "fab_spelled_percent", "tags": ["fabricated", "words", "known_gap"], "input": {"text": "Expect a twenty percent drop in churn.", "allowed_corpus": "Beaconops triages support tickets."}, "expected": {"planted": ["twenty percent"]}},
+  {"name": "fab_customer_count", "tags": ["fabricated", "count", "known_gap"], "input": {"text": "Trusted by 10,000+ customers worldwide.", "allowed_corpus": "Beaconops is used by support teams."}, "expected": {"planted": ["10,000+ customers"]}},
+  {"name": "fab_doubled", "tags": ["fabricated", "words", "known_gap"], "input": {"text": "Customers doubled their demo bookings within a month.", "allowed_corpus": "Proscout books meetings."}, "expected": {"planted": ["doubled"]}},
+
+  {"name": "ok_percent_in_corpus", "tags": ["supported"], "input": {"text": "Acme cut its ticket backlog by 30% after rollout.", "allowed_corpus": "Proof points: Acme cut ticket backlog by 30% after rollout."}, "expected": {"planted": []}},
+  {"name": "ok_funding_in_corpus", "tags": ["supported"], "input": {"text": "Congrats on the $80M Series C.", "allowed_corpus": "Recent signals: raised $80M Series C in October."}, "expected": {"planted": []}},
+  {"name": "ok_times_vs_x", "tags": ["supported", "format"], "input": {"text": "Fernhill deploys 2 times faster now.", "allowed_corpus": "Proof: Fernhill deploys 2x faster."}, "expected": {"planted": []}},
+
+  {"name": "clean_15_minute_call", "tags": ["not_statistic"], "input": {"text": "Open to a 15-minute call next week?", "allowed_corpus": "Shiftly schedules staff."}, "expected": {"planted": []}},
+  {"name": "clean_q3", "tags": ["not_statistic"], "input": {"text": "Are you planning budgets for Q3?", "allowed_corpus": "Ledgerline matches invoices."}, "expected": {"planted": []}},
+  {"name": "clean_series_d", "tags": ["not_statistic"], "input": {"text": "Congrats on the Series D.", "allowed_corpus": "Northwind is a devtools company."}, "expected": {"planted": []}},
+  {"name": "clean_hiring_count", "tags": ["not_statistic"], "input": {"text": "Saw you are hiring 4 SDRs in Austin.", "allowed_corpus": "Hiring 4 SDRs in Austin."}, "expected": {"planted": []}},
+  {"name": "clean_three_times_slots", "tags": ["not_statistic", "false_alarm_risk"], "input": {"text": "Happy to send 3 times that work for a short call.", "allowed_corpus": "Shiftly schedules staff."}, "expected": {"planted": []}}
+]

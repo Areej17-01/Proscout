@@ -4,11 +4,21 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
+class ReportsPage(BaseModel):
+    id: str
+    title: str
+
+
+class ReportsPageUpdate(BaseModel):
+    page_id: str | None = Field(default=None, max_length=500)
+
+
 class NotionIntegrationResponse(BaseModel):
     connected: bool
     workspace_name: str | None = None
     bot_name: str | None = None
     token_masked: str | None = None
+    reports_page: ReportsPage | None = None
 
 
 class NotionConnect(BaseModel):

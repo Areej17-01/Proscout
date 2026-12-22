@@ -377,6 +377,23 @@ async def _sync_locked(user_id: UUID | None, pid: UUID, force: bool) -> str | No
 
 
 async def get_playbook_context(user_id: Any, campaign_id: Any) -> dict[str, Any] | None:
+    """The campaign's playbook plus the user's approved writing lessons (Feature 21), or None. Never raises.
+
+    Without approved lessons this is exactly the campaign playbook. Lessons
+    never break writing: any error loading them is ignored.
+    """
+    playbook = await _campaign_playbook(user_id, campaign_id)
+    try:
+        from evaluation.lessons import apply_lessons, get_approved_lessons  # imported here: evaluation imports this module
+
+        uid = _uuid(user_id)
+        return apply_lessons(playbook, await get_approved_lessons(uid)) if uid else playbook
+    except Exception as exc:  # noqa: BLE001
+        logger.info("[Playbook] approved lessons unavailable (%s)", type(exc).__name__)
+        return playbook
+
+
+async def _campaign_playbook(user_id: Any, campaign_id: Any) -> dict[str, Any] | None:
     """The campaign's playbook for the writers, or None. Never raises.
 
     A copy older than 6 hours is refreshed from Notion when connected; the

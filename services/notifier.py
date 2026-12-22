@@ -28,6 +28,7 @@ from sqlalchemy import select
 from database.connection import AsyncSessionLocal
 from database.models import Campaign, Lead, Message, OutreachSequence, UserIntegration
 from integrations.slack_client import post_to_slack_detailed
+from services.webhooks import emit_notifier_event_bg
 
 logger = logging.getLogger(__name__)
 
@@ -312,6 +313,7 @@ async def notify(event: str, user_id: Any, data: dict[str, Any] | None = None) -
 
 def notify_bg(event: str, user_id: Any, data: dict[str, Any] | None = None) -> None:
     """Fire-and-forget: schedule notify() and return immediately. Never raises."""
+    emit_notifier_event_bg(event, user_id, data)  # outbound webhooks, regardless of Slack (Feature 23)
     try:
         task = asyncio.get_running_loop().create_task(notify(event, user_id, data))
         _tasks.add(task)

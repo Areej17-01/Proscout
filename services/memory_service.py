@@ -25,7 +25,7 @@ from services.notion_playbooks import defuse
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("email_sent", "reply", "note", "outcome")
+KINDS = ("email_sent", "reply", "note", "outcome", "message_sent")  # message_sent: WhatsApp (Feature 22)
 TEXT_MAX = 4000
 REPLY_MAX = 5000
 NOTE_MAX = 2000

@@ -97,6 +97,70 @@ exactly why Proscout said what it said.
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+### 📡 Buying-signal watcher
+Scans for hiring, funding, and leadership news that matches each campaign's ICP, scores the fit,
+and queues the company for your review. Budgeted per scan and per day.
+
+</td>
+<td valign="top">
+
+### 🔁 Pipeline orchestration
+One click (or one approved signal) runs research → persona → drafts as a tracked pipeline.
+It pauses to ask when it needs you, and enforces daily and concurrency caps.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 📬 Follow-ups and delivery tracking
+Scheduled follow-up sequences that are **drafted, never auto-sent**. Opens, clicks, bounces,
+and replies arrive through signed Resend webhooks and stop the sequence when they should.
+
+</td>
+<td valign="top">
+
+### 🧩 Conversation memory
+Every email, reply, and note is stored and searchable by meaning (Pinecone, or Qdrant running
+locally), so later drafts remember what was already said.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🔗 Integrations
+Slack notifications, HubSpot CRM logging, Notion playbooks and loss reports, and consent-based
+WhatsApp conversations through Twilio (dry run and sandbox modes included).
+
+</td>
+<td valign="top">
+
+### 📉 Lost-deal analysis
+When a lead says no or goes cold, code computes the facts, the model explains them with cited
+sources, and unsupported reasons are rejected. Patterns roll up into Insights.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧪 Evaluation framework
+Test suites for the writer, the claim guard, and reply intent, with an LLM judge from a different
+model family, baselines, run comparison, and human calibration.
+
+</td>
+<td valign="top">
+
+### 🔌 Public API, webhooks, and A2A
+Scoped API keys, signed outbound webhooks, and an A2A 1.0 agent server. Outside apps can **read and
+prepare**; only you can send.
+
+</td>
+</tr>
 </table>
 
 ---
@@ -105,21 +169,29 @@ exactly why Proscout said what it said.
 
 ```mermaid
 flowchart LR
-    A([🎯 Campaign<br/>+ AI ICP]) --> B([📥 Leads<br/>manual · CSV · search])
+    A([🎯 Campaign<br/>+ AI ICP]) --> B([📥 Leads<br/>manual · CSV · API · A2A])
+    S([📡 Signal Watcher]) -->|approved signal| B
     B --> C([🔎 Lead Researcher])
     C --> D([🧠 Persona Builder])
     D --> E([✍️ Message Writer<br/>3 variants])
     E --> F{👤 Human<br/>approval}
     F -->|approved| G([🛡️ Outreach Executor])
     G --> H([📨 Inbox])
+    H -->|opens · replies · bounces| T([📬 Sequences<br/>+ follow-up drafts])
+    T --> F
+    T -->|lost / gone cold| L([📉 Loss Analyzer])
 
     style A fill:#EEF2FF,stroke:#6366F1,color:#1E1B4B
+    style S fill:#ECFEFF,stroke:#06B6D4,color:#083344
     style C fill:#ECFEFF,stroke:#06B6D4,color:#083344
     style D fill:#F5F3FF,stroke:#8B5CF6,color:#2E1065
     style E fill:#FDF4FF,stroke:#D946EF,color:#4A044E
     style F fill:#FFFBEB,stroke:#F59E0B,color:#451A03
     style G fill:#F0FDF4,stroke:#22C55E,color:#052E16
 ```
+
+Research → persona → drafts runs as an orchestrated **pipeline** (`/api/v1/pipeline/graph` returns
+the graph). Every send, including every follow-up, still waits for a human.
 
 ### 1. Lead research: grounded, not guessed
 
@@ -197,10 +269,15 @@ every email to a test inbox until you're ready to go live.
 Proscout ships with a fast, dependency-free web console behind **Clerk** authentication:
 
 - **Dashboard:** pipeline overview and active opportunities
-- **Campaigns:** offers, ICPs, and target titles
-- **Leads:** research dossiers, personas, and fit scores
-- **Outreach:** review, edit, approve, and send variants
-- **Settings:** sending status, limits, and suppression list
+- **Campaigns:** offers, ICPs, target titles, and signal settings
+- **Signals:** buying signals waiting for your approval
+- **Leads:** research dossiers, personas, fit scores, memory, sequences, and WhatsApp
+- **Messages:** review, edit, approve, and send variants and follow-ups
+- **Agents:** pipeline runs, the steps each agent took, and run sources (Manual, API, A2A)
+- **Analytics:** activity, funnel, reply rates, and provider credit usage
+- **Insights:** loss reports and loss patterns
+- **Evaluation:** test cases, runs, comparisons, and judge calibration
+- **Settings:** profile, notifications, integrations, playbooks, and **Developers** (API keys, webhooks, A2A)
 
 Served at **`http://localhost:8000/app`**.
 
@@ -216,34 +293,47 @@ Served at **`http://localhost:8000/app`**.
 flowchart TB
     subgraph Client
         UI[Web Console<br/>HTML · CSS · JS]
+        EXT[Outside apps<br/>Public API · A2A]
     end
     subgraph API["FastAPI"]
         AUTH[Clerk auth]
-        RT[Campaigns · Leads · Messages<br/>Suppressions · Unsubscribe]
+        KEYS[API keys<br/>scoped · rate limited]
+        RT[Campaigns · Leads · Messages · Sequences<br/>Signals · Analytics · Evals · Integrations]
+        ORC[Pipeline orchestrator]
+        BG[Background loops<br/>scheduler · signal scans · webhook delivery]
     end
     subgraph Agents
+        SW[Signal Watcher]
         LR[Lead Researcher]
         PB[Persona Builder]
         MW[Message Writer]
+        FW[Follow-up Writer]
         OE[Outreach Executor]
+        LA[Loss Analyzer]
     end
     subgraph Data
         PG[(PostgreSQL)]
         RD[(Redis cache)]
+        VS[(Pinecone or Qdrant<br/>memory)]
     end
     subgraph External
         EN[Apollo · Prospeo<br/>Clearbit · Tavily]
         AI[OpenRouter · OpenAI<br/>Gemini · Ollama]
-        EM[Resend email]
+        EM[Resend email<br/>+ webhooks]
+        IN[Slack · HubSpot<br/>Notion · Twilio]
     end
 
     UI --> AUTH --> RT
-    RT --> LR & PB & MW & OE
-    LR --> EN & AI
-    PB --> AI
-    MW --> AI
+    EXT --> KEYS --> ORC
+    RT --> ORC --> LR & PB & MW
+    BG --> SW & FW
+    RT --> OE & LA
+    SW & LR --> EN
+    LR & PB & MW & FW & LA --> AI
     OE --> EM
     LR & PB --> RD
+    MW & FW --> VS
+    RT --> IN
     Agents --> PG
 ```
 
@@ -253,11 +343,14 @@ flowchart TB
 |---|---|
 | API | FastAPI (async), Pydantic v2 |
 | Database | PostgreSQL 16, SQLAlchemy 2 (async), Alembic |
-| Cache & queue | Redis, Celery |
+| Cache & queue | Redis, Celery, in-process asyncio loops |
 | AI | OpenRouter, OpenAI, Gemini, or Ollama (local) |
+| Memory | Pinecone (cloud) or Qdrant with FastEmbed (local) |
 | Enrichment | Apollo.io, Prospeo, Clearbit, Tavily |
-| Email | Resend |
-| Auth | Clerk |
+| Email | Resend (sending + signed delivery webhooks) |
+| Messaging & CRM | Twilio WhatsApp, Slack, HubSpot, Notion |
+| Interop | Public REST API, signed webhooks, A2A 1.0 |
+| Auth | Clerk (console), hashed API keys (Public API and A2A) |
 | Frontend | Static HTML/CSS/JS, no build step |
 
 ---
@@ -306,7 +399,8 @@ pytest
 
 ## API reference
 
-All endpoints are prefixed with `/api/v1` except `/unsubscribe` and `/healthz`.
+Console endpoints are prefixed with `/api/v1` and use Clerk auth. The exceptions are `/unsubscribe`, `/healthz`,
+the inbound `/webhooks/*`, the Public API under `/api/public`, and A2A (`/a2a`, `/.well-known/agent-card.json`).
 
 <details>
 <summary><b>Campaigns</b></summary>
@@ -355,6 +449,83 @@ All endpoints are prefixed with `/api/v1` except `/unsubscribe` and `/healthz`.
 
 </details>
 
+<details>
+<summary><b>Pipeline, signals & sequences</b></summary>
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` · `POST` | `/leads/{id}/pipeline/plan` · `/leads/{id}/pipeline/run` | Preview or start a pipeline run |
+| `GET` | `/pipeline/runs` · `/pipeline/runs/{id}` · `/pipeline/runs/{id}/messages` | Runs, status, and agent messages |
+| `POST` | `/pipeline/runs/{id}/cancel` | Cancel a run |
+| `GET` | `/pipeline/graph` · `/pipeline/budget` | Pipeline graph and daily budget |
+| `POST` | `/campaigns/{id}/signals/scan` | Scan for buying signals |
+| `GET` · `PUT` | `/campaigns/{id}/signal-settings` | Signal settings per campaign |
+| `GET` | `/signals` | Signals waiting for review |
+| `POST` | `/signals/{id}/approve` · `/dismiss` · `/restore` | Act on a signal |
+| `GET` | `/leads/{id}/sequence` · `/followups` | Sequence state and due follow-ups |
+| `POST` | `/messages/{id}/approve` · `/skip` · `/regenerate-followup` | Act on a follow-up draft |
+| `POST` | `/leads/{id}/outcome` | Record replied, meeting booked, or lost |
+
+</details>
+
+<details>
+<summary><b>Memory, analytics, insights & evaluation</b></summary>
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/leads/{id}/memory` · `/memory/search` | A lead's history; search by meaning |
+| `POST` | `/leads/{id}/replies` | Log a reply |
+| `GET` | `/analytics/activity` · `/analytics/agent-status` | Dashboards |
+| `POST` · `GET` | `/leads/{id}/loss-analysis` · `/leads/{id}/loss-report` | Analyze a lost lead |
+| `GET` | `/loss-reports` · `/insights/losses` | Loss reports and patterns |
+| `POST` · `GET` | `/evals/runs` | Start or list evaluation runs |
+| `GET` | `/evals/compare` · `/evals/overview` | Compare runs; suite overview |
+| `GET` · `POST` | `/evals/calibration/queue` · `/evals/calibration/ratings` | Human calibration of the judge |
+| `GET` · `POST` | `/lessons` | Writing lessons; approved ones are added to the writer's playbook |
+
+</details>
+
+<details>
+<summary><b>Integrations & webhooks in</b></summary>
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` · `PUT` · `DELETE` | `/integrations/slack` · `/hubspot` · `/notion` · `/whatsapp` | Connect or disconnect |
+| `POST` | `/leads/{id}/hubspot/sync` | Log a lead to HubSpot |
+| `GET` · `POST` | `/playbooks` | Notion playbooks |
+| `POST` | `/leads/{id}/whatsapp/consent` · `/suggest` · `/send` | Consent-based WhatsApp |
+| `POST` | `/webhooks/resend` | Resend delivery events (signed) |
+| `POST` | `/webhooks/twilio/whatsapp` · `/status` | Twilio inbound and status (signed) |
+
+</details>
+
+<details>
+<summary><b>Public API, outbound webhooks & A2A</b></summary>
+
+Create a key in **Settings → Developers**. Send it as `Authorization: Bearer psk_...` or `X-API-Key`.
+Keys are stored as SHA-256 hashes, shown once, scoped, rate limited, and revocable at once.
+No public endpoint sends, approves, or deletes, and none returns email addresses or phone numbers.
+
+| Method | Endpoint (under `/api/public`) | Scope |
+|---|---|---|
+| `GET` | `/v1/me` · `/v1/campaigns` | any |
+| `POST` · `GET` | `/v1/leads` · `/v1/leads/{id}` | `leads:write` · `leads:read` |
+| `POST` | `/v1/leads/{id}/pipeline` | `pipeline:run` |
+| `GET` | `/v1/pipeline/runs/{id}` | `pipeline:run` |
+| `GET` | `/v1/leads/{id}/drafts` | `drafts:read` |
+
+Interactive docs: `/api/public/docs`.
+
+**Outbound webhooks** cover 12 event types (lead, pipeline, email, reply, signals, and more). They are
+signed with `X-Proscout-Signature: t=...,v1=<HMAC-SHA256>` and retried with backoff. Endpoints that
+keep failing are switched off, and private or internal addresses are rejected.
+
+**A2A 1.0:** the agent card is at `/.well-known/agent-card.json` and JSON-RPC at `POST /a2a`
+(`SendMessage`, `GetTask`, `CancelTask`; scope `a2a:invoke`). Try it with
+`python scripts/a2a_demo_client.py --base-url http://localhost:8000 --key psk_... --domain example.com`.
+
+</details>
+
 Full schemas are available at `/docs` (OpenAPI).
 
 ---
@@ -380,8 +551,19 @@ All settings live in `.env`. See [`.env.example`](.env.example) for the full lis
 | `RESEND_API_KEY` · `EMAIL_FROM` · `REPLY_TO_EMAIL` | Email delivery |
 | `EMAIL_MODE` | `test` (default) routes to `TEST_EMAIL_RECIPIENT`; `live` sends for real |
 | `DAILY_SEND_LIMIT` | Max sends per user per day |
+| `LOSS_ANALYSIS_AUTO` · `LOSS_ANALYSIS_DAILY_CAP` · `LOSS_STALE_DAYS` | Loss reports: automatic on a lost lead, daily limit, and when a silent lead counts as gone cold |
+| `ANALYTICS_TZ` · `APOLLO_MONTHLY_CREDITS` · `PROSPEO_MONTHLY_CREDITS` · `TAVILY_MONTHLY_CREDITS` · `LLM_COST_PER_1M_TOKENS_USD` | Analytics: time zone for daily charts, monthly credit limits (blank = unknown, no limit bar), and an optional AI cost per 1M tokens (blank = no cost shown) |
 | `SENDER_NAME` · `PHYSICAL_ADDRESS` | Sign-off and CAN-SPAM footer |
-| `APP_BASE_URL` · `UNSUBSCRIBE_SECRET` | Signed unsubscribe links |
+| `APP_BASE_URL` · `UNSUBSCRIBE_SECRET` | Public base URL (unsubscribe links, agent card, webhook docs) and link signing |
+| `ENVIRONMENT` | `development` enables `/api/v1/dev/*` helpers; set `production` when deployed |
+| `RESEND_WEBHOOK_SECRET` | Verifies Resend delivery events |
+| `SCHEDULER_ENABLED` · `SCHEDULER_INTERVAL_SECONDS` · `FOLLOWUP_SCHEDULE_DAYS` | Follow-up drafting schedule |
+| `SIGNAL_AUTOSCAN_ENABLED` · `SIGNAL_SCAN_INTERVAL_HOURS` · `SIGNAL_DAILY_QUERY_CAP` · `SIGNAL_MIN_FIT` | Signal Watcher schedule and budget |
+| `PIPELINE_DAILY_RUN_CAP` · `PIPELINE_MAX_CONCURRENT` | Pipeline limits per user |
+| `HUBSPOT_UI_DOMAIN` · `NOTION_API_VERSION` | HubSpot links and Notion API version (tokens are entered in Settings) |
+| `EVAL_JUDGE_MODEL` · `EVAL_DAILY_RUN_CAP` · `EVAL_MAX_WRITER_CASES` · `EVAL_CONCURRENCY` | Evaluation judge and limits |
+| `WHATSAPP_MODE` · `WHATSAPP_TEST_NUMBERS` · `WHATSAPP_DAILY_SEND_CAP` | `dry_run`, `sandbox`, or `live`; Twilio credentials are entered in Settings |
+| `PUBLIC_API_RATE_LIMIT_PER_MIN` · `WEBHOOK_MAX_ENDPOINTS` · `WEBHOOK_DELIVERY_ENABLED` | Public API rate limit and outbound webhooks |
 
 ---
 
@@ -389,12 +571,17 @@ All settings live in `.env`. See [`.env.example`](.env.example) for the full lis
 
 ```text
 proscout/
-├── agents/            # Lead Researcher, Persona Builder, Message Writer, Outreach Executor
-├── api/               # FastAPI routers: campaigns, leads, messages, unsubscribe
+├── agents/            # Researcher, Persona, Writers, Executor, Signal Watcher, Loss Analyzer
+├── api/               # FastAPI routers, incl. public_api (sub-app), a2a, developers, webhooks
+├── orchestrator/      # Pipeline runner and nodes
+├── services/          # Sequences, signals, memory, notifier, webhooks, API keys, A2A adapter
+├── integrations/      # LLM, Resend, Slack, HubSpot, Notion, Twilio, Pinecone, Qdrant clients
+├── evaluation/        # Eval suites, judge, metrics, lessons
 ├── database/          # SQLAlchemy models and connection
 ├── schemas/           # Pydantic request/response models
 ├── alembic/           # Database migrations
 ├── frontend/          # Web console (no build step)
+├── scripts/           # a2a_demo_client.py and helpers
 ├── workers/           # Celery background tasks
 ├── tests/             # Unit tests
 ├── docs/              # Architecture, agents, integrations, evaluation
@@ -410,12 +597,19 @@ proscout/
 - [x] Psychographic buyer personas
 - [x] Evidence-grounded email variants
 - [x] Approval-gated, compliant email sending
-- [ ] Automated buying-signal watcher (hiring, funding, tech changes)
-- [ ] Follow-up sequences with engagement triggers
-- [ ] HubSpot, Salesforce, and Pipedrive sync
+- [x] Automated buying-signal watcher (hiring, funding, leadership news)
+- [x] Pipeline orchestration with human-in-the-loop pauses
+- [x] Follow-up sequences with delivery and reply tracking
+- [x] Conversation memory (Pinecone or local Qdrant)
+- [x] Slack, HubSpot, and Notion integrations
+- [x] Lost-deal analysis with cited reasons
+- [x] Analytics dashboards and an evaluation framework
+- [x] Consent-based WhatsApp via Twilio
+- [x] Public API, signed webhooks, and an A2A 1.0 server
+- [ ] Go-live checklist, sending warm-up, and a pause-all switch
+- [ ] Production deployment and encrypted integration tokens
+- [ ] Salesforce and Pipedrive sync
 - [ ] Calendar booking (Cal.com, Calendly)
-- [ ] Simulated-buyer scoring before send
-- [ ] Learning loop from closed-lost deals
 
 See [`docs/`](docs/) for architecture and design notes.
 
