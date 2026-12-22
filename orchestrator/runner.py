@@ -21,10 +21,11 @@ from database.models import Lead, PipelineRun
 from orchestrator import nodes
 from orchestrator.graph import compiled_graph
 from orchestrator.state import PipelineState
+from services.webhooks import emit_pipeline_event_bg
 
 logger = logging.getLogger(__name__)
 
-TRIGGERS = ("manual", "signal", "resume")
+TRIGGERS = ("manual", "signal", "resume", "api", "a2a")  # api/a2a: Public API (Feature 23)
 CREDIT_KEYS = ("apollo", "prospeo", "tavily", "openrouter_calls")
 # "Up to" estimates per step. The researcher also searches Prospeo for a contact,
 # so its Prospeo cost sits on the research step and find_contacts is skipped then.
@@ -280,6 +281,7 @@ async def finalize_run(run_id: UUID, error_if_open: str) -> str | None:
         await db.commit()
         status = run.status
     logger.info("[Pipeline] run=%s status=%s", run_id, status)
+    emit_pipeline_event_bg(run_id, status)  # webhooks: pipeline.completed|failed|input_required
     return status
 
 

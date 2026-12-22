@@ -199,6 +199,35 @@ class MemoryItem(Base):
     created_at = created_at_column()
 
 
+class LossReport(Base):
+    """Why one lead was lost. lead_id is null for sample reports and after the lead is deleted."""
+
+    __tablename__ = "loss_reports"
+    __table_args__ = (
+        UniqueConstraint("lead_id", name="uq_loss_report_lead"),
+        Index("idx_loss_report_user_analyzed", "user_id", "analyzed_at"),
+    )
+
+    id = uuid_primary_key()
+    user_id = Column(UUID, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    lead_id = Column(UUID, ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    campaign_id = Column(UUID, nullable=True)
+    loss_type = Column(String(30), nullable=True)  # not_interested|unsubscribed|no_response|other
+    stall_stage = Column(String(40), nullable=True)
+    primary_reason = Column(String(40), nullable=True)
+    confidence = Column(String(10), nullable=True)  # high|medium|low
+    report = Column(JSON, nullable=True)
+    facts = Column(JSON, nullable=True)  # categories and numbers only, never names or emails
+    summary = Column(Text, nullable=True)
+    status = Column(String(20), nullable=False)  # completed|failed
+    error = Column(Text, nullable=True)
+    sample = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    version = Column(Integer, nullable=False, default=1, server_default=text("1"))
+    notion_page_url = Column(Text, nullable=True)
+    created_at = created_at_column()
+    analyzed_at = Column(DateTime(timezone=True), nullable=True)
+
+
 class EmailSuppression(Base):
     __tablename__ = "email_suppressions"
     __table_args__ = (UniqueConstraint("user_id", "email", name="uq_email_suppression_user_email"),)

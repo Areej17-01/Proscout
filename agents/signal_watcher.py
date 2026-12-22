@@ -33,6 +33,7 @@ from database.models import AgentRun, Campaign, CampaignSignalSettings, Lead, Si
 from integrations.tavily_client import TavilyError, tavily_configured, tavily_search
 from services import signal_service as settings
 from services.signal_service import SignalError, credits_used_today, normalize_domain
+from services.webhooks import emit_signals_event_bg
 
 logger = logging.getLogger(__name__)
 
@@ -704,6 +705,7 @@ async def _execute(scan_id: UUID, user_id: UUID, info: dict[str, Any], trigger: 
         ))
         await db.commit()
 
+    emit_signals_event_bg(user_id, info["id"], [s.company_name for s in signals])  # webhooks (Feature 23)
     logger.info("[Signals] created=%s dropped=%s credits=%s", len(signals),
                 json.dumps(state["dropped"], sort_keys=True), state["credits"])
     return {

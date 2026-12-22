@@ -6,7 +6,7 @@
     <meta name="description" content="Proscout autonomous outbound sales console." />
     <title>Proscout Console</title>
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
-    <link rel="stylesheet" href="./console.css?v=20261216a" />
+    <link rel="stylesheet" href="./console.css?v=20261222c" />
   </head>
   <body data-auth-page="app">
     <div class="app-loading" id="appLoading">
@@ -47,6 +47,18 @@
           <a class="nav-link" data-section="agents" href="#">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8zM4 10h4M4 14h4M16 10h4M16 14h4M10 4v4M14 4v4M10 16v4M14 16v4" /></svg>
             Agents
+          </a>
+          <a class="nav-link" data-section="analytics" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-8M19 5v4M19 5h-4" /></svg>
+            Analytics
+          </a>
+          <a class="nav-link" data-section="evaluation" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9" /></svg>
+            Evaluation
+          </a>
+          <a class="nav-link" data-section="insights" href="#">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3" /></svg>
+            Insights
           </a>
           <a class="nav-link" data-section="settings" href="#">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 13.2v-2.4l-2-.5-.8-1.8 1.1-1.7-1.7-1.7-1.7 1.1-1.8-.8-.5-2h-2.4l-.5 2-1.8.8-1.7-1.1-1.7 1.7 1.1 1.7-.8 1.8-2 .5v2.4l2 .5.8 1.8-1.1 1.7 1.7 1.7 1.7-1.1 1.8.8.5 2h2.4l.5-2 1.8-.8 1.7 1.1 1.7-1.7-1.1-1.7.8-1.8z" /></svg>
@@ -129,7 +141,7 @@
                 </div>
                 <div class="integration-item" data-integration="whatsapp">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4a7 7 0 1 1 3 3zM9 10c1.2 2.4 2.6 3.8 5 5" /></svg>
-                  <span><strong>WhatsApp</strong><small>Multi-channel outreach</small></span>
+                  <span><strong>WhatsApp</strong><small>Opt-in conversations</small></span>
                   <em>Not connected</em>
                 </div>
                 <div class="integration-item" data-integration="apollo">
@@ -142,7 +154,8 @@
 
             <article class="dashboard-card">
               <h2>Recent Activity</h2>
-              <div class="empty-state">
+              <ul class="activity-feed" id="activityFeed" hidden></ul>
+              <div class="empty-state" id="activityEmpty">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10l-3 4H7l-3-4zM4 15h5l1.5 2h3l1.5-2h5" /></svg>
                 <strong>No activity yet</strong>
                 <span>Add leads and start a campaign to see activity here.</span>
@@ -314,14 +327,14 @@
           <section class="section" id="section-agents">
             <div class="section-header"><h2>Agents</h2></div>
             <div class="agent-grid">
-              <article class="agent-card"><div><strong>Signal Watcher</strong><span>Idle</span></div><p>Monitors hiring, funding, news, and tech stack signals</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>Lead Researcher</strong><span>Idle</span></div><p>Enriches companies and contacts via Apollo and Clearbit</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card" data-agent-card="persona_builder"><div><strong>Persona Builder</strong><span>Idle</span></div><p>Builds psychographic profiles of decision makers</p><small data-agent-last-run><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>Message Writer</strong><span>Idle</span></div><p>Writes personalized multi-channel outreach</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>Outreach Executor</strong><span>Idle</span></div><p>Sends emails and WhatsApp messages</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>Follow-up Scheduler</strong><span>Idle</span></div><p>Manages intelligent multi-step follow-up sequences</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>CRM Logger</strong><span>Idle</span></div><p>Keeps HubSpot clean and synchronized</p><small><b>Last run:</b> Never</small></article>
-              <article class="agent-card"><div><strong>Lost Deal Analyzer</strong><span>Idle</span></div><p>Learns from losses and improves over time</p><small><b>Last run:</b> Never</small></article>
+              <article class="agent-card" data-agent-card="signal_watcher"><div><strong>Signal Watcher</strong><span data-agent-badge>Idle</span></div><p>Monitors hiring, funding, news, and tech stack signals</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="lead_researcher"><div><strong>Lead Researcher</strong><span data-agent-badge>Idle</span></div><p>Enriches companies and contacts via Apollo and Clearbit</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="persona_builder"><div><strong>Persona Builder</strong><span data-agent-badge>Idle</span></div><p>Builds psychographic profiles of decision makers</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="message_writer"><div><strong>Message Writer</strong><span data-agent-badge>Idle</span></div><p>Writes personalized multi-channel outreach</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="outreach_executor"><div><strong>Outreach Executor</strong><span data-agent-badge>Idle</span></div><p>Sends emails and WhatsApp messages</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="followup_scheduler"><div><strong>Follow-up Scheduler</strong><span data-agent-badge>Idle</span></div><p>Manages intelligent multi-step follow-up sequences</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="crm_logger"><div><strong>CRM Logger</strong><span data-agent-badge>Idle</span></div><p>Keeps HubSpot clean and synchronized</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
+              <article class="agent-card" data-agent-card="lost_deal_analyzer"><div><strong>Lost Deal Analyzer</strong><span data-agent-badge>Idle</span></div><p>Learns from losses and improves over time</p><small data-agent-last-run><b>Last run:</b> Never</small><small class="agent-card-stats" data-agent-stats></small></article>
             </div>
             <section class="pipeline-runs-card" aria-labelledby="pipelineRunsTitle">
               <div class="pipeline-runs-head">
@@ -332,13 +345,66 @@
             </section>
           </section>
 
+          <section class="section" id="section-analytics">
+            <div class="section-header">
+              <h2>Analytics</h2>
+              <div class="analytics-updated"><span id="analyticsUpdated"></span>
+                <button class="btn-outline" type="button" data-analytics-action="refresh">Refresh</button></div>
+            </div>
+            <div class="lead-filter-bar analytics-filters" id="analyticsFilters"></div>
+            <div class="analytics-banner" id="analyticsBanner" hidden></div>
+            <div class="signal-tabs" id="analyticsTabs" role="tablist">
+              <button type="button" role="tab" data-analytics-tab="overview" class="is-active">Overview</button>
+              <button type="button" role="tab" data-analytics-tab="messages">Messages</button>
+              <button type="button" role="tab" data-analytics-tab="scoring">Scoring</button>
+              <button type="button" role="tab" data-analytics-tab="agents">Agents &amp; credits</button>
+              <button type="button" role="tab" data-analytics-tab="signals">Signals</button>
+            </div>
+            <div id="analyticsBody"></div>
+            <p class="insight-dev" id="analyticsDev" hidden>
+              <button class="link-button" type="button" data-analytics-action="add-demo">Add demo data (dev)</button>
+              <button class="link-button" type="button" data-analytics-action="remove-demo">Remove demo data</button>
+            </p>
+          </section>
+
+          <section class="section" id="section-evaluation">
+            <div class="section-header">
+              <h2>Evaluation</h2>
+              <div class="analytics-updated"><span id="evalModels"></span></div>
+            </div>
+            <div class="signal-tabs" id="evalTabs" role="tablist">
+              <button type="button" role="tab" data-eval-tab="runs" class="is-active">Runs</button>
+              <button type="button" role="tab" data-eval-tab="cases">Cases</button>
+              <button type="button" role="tab" data-eval-tab="calibration">Calibration</button>
+              <button type="button" role="tab" data-eval-tab="lessons">Lessons</button>
+            </div>
+            <div id="evalBody"></div>
+          </section>
+
+          <section class="section" id="section-insights">
+            <div class="section-header">
+              <h2>Insights</h2>
+              <button class="btn-outline" type="button" data-insight-action="stale" title="Sequences that finished without a reply">Analyze gone-cold leads</button>
+            </div>
+            <div class="signal-tabs" id="insightTabs" role="tablist">
+              <button type="button" role="tab" data-insight-tab="reports" class="is-active">Loss reports</button>
+              <button type="button" role="tab" data-insight-tab="patterns">Patterns</button>
+            </div>
+            <div class="lead-filter-bar" id="insightControls"></div>
+            <div id="insightBody"></div>
+            <p class="insight-dev" id="insightDev" hidden>
+              <button class="link-button" type="button" data-insight-action="add-samples">Add sample reports (dev)</button>
+              <button class="link-button" type="button" data-insight-action="remove-samples">Remove sample data</button>
+            </p>
+          </section>
+
           <section class="section" id="section-settings">
             <div class="settings-layout">
               <nav class="settings-nav" aria-label="Settings sections">
                 <button class="settings-link is-active" data-settings-panel="profile" type="button">Profile</button>
                 <button class="settings-link" data-settings-panel="integrations" type="button">Integrations</button>
                 <button class="settings-link" data-settings-panel="playbooks" type="button">Playbooks</button>
-                <button class="settings-link" data-settings-panel="api-keys" type="button">API Keys</button>
+                <button class="settings-link" data-settings-panel="developers" type="button">Developers</button>
                 <button class="settings-link" data-settings-panel="notifications" type="button">Notifications</button>
               </nav>
 
@@ -368,6 +434,9 @@
                   <div class="email-settings-card slack-card notion-card" id="notionSettingsCard">
                     <p class="email-settings-muted">Loading Notion status...</p>
                   </div>
+                  <div class="email-settings-card slack-card wa-card" id="whatsappSettingsCard">
+                    <p class="email-settings-muted">Loading WhatsApp status...</p>
+                  </div>
                   <div class="email-settings-card slack-card" id="memorySettingsCard">
                     <p class="email-settings-muted">Loading memory status...</p>
                   </div>
@@ -377,7 +446,19 @@
                   <p class="playbooks-intro">What you sell, your real proof points, tone and objection answers. Attach one to a campaign and both email writers follow it.</p>
                   <div id="playbooksPanel"><p class="email-settings-muted">Loading playbooks...</p></div>
                 </article>
-                <article class="settings-panel coming-soon" id="settings-api-keys">Coming soon</article>
+                <article class="settings-panel" id="settings-developers">
+                  <h2>Developers</h2>
+                  <p class="dev-intro">Let other apps and AI agents read and prepare with Proscout. They can never send email or messages: only you can.</p>
+                  <div class="dev-banner" id="devLocalBanner" hidden>Other apps cannot reach localhost. Use a tunnel or deploy, then set APP_BASE_URL.</div>
+                  <div class="dev-tabs" role="tablist">
+                    <button class="dev-tab is-active" type="button" role="tab" data-dev-tab="keys">API keys</button>
+                    <button class="dev-tab" type="button" role="tab" data-dev-tab="webhooks">Webhooks</button>
+                    <button class="dev-tab" type="button" role="tab" data-dev-tab="a2a">A2A</button>
+                  </div>
+                  <div class="dev-pane is-active" id="devPaneKeys"><p class="email-settings-muted">Loading API keys...</p></div>
+                  <div class="dev-pane" id="devPaneWebhooks"><p class="email-settings-muted">Loading webhooks...</p></div>
+                  <div class="dev-pane" id="devPaneA2a"><p class="email-settings-muted">Loading A2A...</p></div>
+                </article>
                 <article class="settings-panel coming-soon" id="settings-notifications">Coming soon</article>
               </div>
             </div>
@@ -394,7 +475,7 @@
               <article class="guide-step"><span>6</span><div><h3>Generate Outreach</h3><p>Click Write Message. The Message Writer agent uses the lead profile, persona, and your campaign playbook to write three outreach variants: direct, question-based, and value-led. It picks the right channel based on the lead's region and persona. Review the variants and approve one before sending.</p><em>Feature available in: Feature 7 - Message Writer</em></div></article>
               <article class="guide-step"><span>7</span><div><h3>Send and Track</h3><p>Click Send. The Outreach Executor sends via Gmail or WhatsApp, logs the activity to HubSpot, and notifies your Slack channel. You can track open rates, clicks, and replies in the Messages section. The Follow-up Scheduler automatically queues follow-ups based on engagement, so no manual reminders are needed.</p><em>Feature available in: Feature 8-11 - Outreach</em></div></article>
               <article class="guide-step"><span>8</span><div><h3>Watch the Signals Feed</h3><p>The Signal Watcher agent runs in the background and monitors hiring spikes, funding announcements, competitor reviews, and tech stack changes. When it detects buying intent at a company, it appears in your Signals feed with a strength score. You can approve it to automatically kick off the research pipeline.</p><em>Feature available in: Feature 15 - Signal Watcher</em></div></article>
-              <article class="guide-step"><span>9</span><div><h3>Review Lost Deals</h3><p>When a deal is marked lost in HubSpot, the Lost Deal Analyzer reads the full conversation history and writes a structured loss report to Notion. Over time, patterns emerge: which personas convert, which messaging angles work, and which industries stall. The system gets smarter with every loss.</p><em>Feature available in: Feature 18 - Lost Deal Analyzer</em></div></article>
+              <article class="guide-step"><span>9</span><div><h3>Review Lost Deals</h3><p>When you mark a lead Not interested, or a contact unsubscribes, the Lost Deal Analyzer writes a report from what Proscout recorded: emails, opens, replies and your notes. Every claim links to its source. The Insights page lists the reports and counts patterns across them, and you can send a report to Notion.</p><em>Feature available in: Feature 18 - Lost Deal Analyzer</em></div></article>
               <article class="guide-step"><span>10</span><div><h3>Read the Analytics</h3><p>The Analytics section shows campaign performance, agent run history, cache hit rates, token usage, and message quality scores from the evaluation framework. Use this to understand what is working and where the pipeline needs tuning.</p><em>Feature available in: Feature 19 - Analytics</em></div></article>
             </div>
 
@@ -672,6 +753,7 @@
         <button class="lead-tab is-active" data-lead-tab="overview" type="button">Overview</button>
         <button class="lead-tab" data-lead-tab="messages" type="button">Messages</button>
         <button class="lead-tab" data-lead-tab="memory" type="button">Memory</button>
+        <button class="lead-tab" data-lead-tab="whatsapp" type="button">WhatsApp</button>
         <button class="lead-tab" data-lead-tab="agent-runs" type="button">Agent Runs</button>
       </div>
       <div class="lead-panel-body">
@@ -681,6 +763,9 @@
         </div>
         <div class="lead-tab-panel" id="leadTabMemory">
           <div class="panel-empty">Nothing remembered yet</div>
+        </div>
+        <div class="lead-tab-panel" id="leadTabWhatsApp">
+          <div class="panel-empty">Loading WhatsApp...</div>
         </div>
         <div class="lead-tab-panel" id="leadTabAgentRuns">
           <div class="panel-empty">No agent runs yet</div>
@@ -698,6 +783,45 @@
           <button class="btn-ghost" id="btnPipelineConfirmCancel" type="button">Cancel</button>
           <button class="btn-filled" id="btnPipelineConfirmRun" type="button" disabled>Run</button>
         </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="evalModal" hidden>
+      <div class="modal-card eval-modal-card" role="dialog" aria-modal="true" aria-labelledby="evalModalTitle">
+        <button class="modal-close" type="button" data-eval-modal="close" aria-label="Close">x</button>
+        <h2 id="evalModalTitle"></h2>
+        <div id="evalModalBody"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="waConsentModal" hidden>
+      <div class="modal-card wa-consent-card" role="dialog" aria-modal="true" aria-labelledby="waConsentTitle">
+        <button class="modal-close" type="button" data-wa-modal="close" aria-label="Close">x</button>
+        <h2 id="waConsentTitle">Record WhatsApp consent</h2>
+        <form id="waConsentForm" novalidate>
+          <label for="waConsentSource">How did they give consent?</label>
+          <select id="waConsentSource">
+            <option value="contact_asked">They asked me to WhatsApp them</option>
+            <option value="opt_in_form">They opted in via a form</option>
+            <option value="self_test">My own number (test)</option>
+          </select>
+          <label for="waConsentNote">Note <small id="waConsentNoteHint">(required: when and how they agreed)</small></label>
+          <textarea id="waConsentNote" rows="3" maxlength="500" placeholder="e.g. Asked on our Dec 18 call to continue on WhatsApp"></textarea>
+          <label class="wa-attest"><input type="checkbox" id="waConsentAttest" /> I have this contact's permission to message them on WhatsApp</label>
+          <p class="field-error" id="waConsentError" role="alert"></p>
+          <div class="modal-footer">
+            <button class="btn-ghost" type="button" data-wa-modal="close">Cancel</button>
+            <button class="btn-filled" type="submit" id="waConsentSave">Save consent</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="devModal" hidden>
+      <div class="modal-card dev-modal-card" role="dialog" aria-modal="true" aria-labelledby="devModalTitle">
+        <button class="modal-close" type="button" data-dev-modal="close" aria-label="Close">x</button>
+        <h2 id="devModalTitle"></h2>
+        <div id="devModalBody"></div>
       </div>
     </div>
 
@@ -822,12 +946,34 @@
       </div>
     </div>
 
+    <div class="modal-overlay" id="lossReportModal" hidden>
+      <div class="modal-card loss-report-card" role="dialog" aria-modal="true" aria-labelledby="lossReportTitle">
+        <button class="modal-close" type="button" data-loss-action="close" aria-label="Close">x</button>
+        <h2 id="lossReportTitle">Loss report</h2>
+        <div id="lossReportBody"></div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="reportsPageModal" hidden>
+      <div class="modal-card playbook-modal-card" role="dialog" aria-modal="true" aria-labelledby="reportsPageTitle">
+        <button class="modal-close" type="button" data-reports-page="close" aria-label="Close">x</button>
+        <h2 id="reportsPageTitle">Choose a loss reports page</h2>
+        <input id="reportsPageSearch" type="search" placeholder="Search pages shared with your integration" aria-label="Search Notion pages" autocomplete="off" />
+        <div id="reportsPageList" class="playbook-page-list" aria-live="polite"></div>
+      </div>
+    </div>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script src="./clerk-config.js?v=20261213a" defer></script>
     <script src="./auth.js?v=20261213a" defer></script>
-    <script src="./console.js?v=20261217b" defer></script>
-    <script src="./memory.js?v=20261217a" defer></script>
+    <script src="./charts.js?v=20261220b" defer></script>
+    <script src="./console.js?v=20261222a" defer></script>
+    <script src="./memory.js?v=20261221a" defer></script>
     <script src="./ai-settings.js?v=20261217a" defer></script>
+    <script src="./insights.js?v=20261217a" defer></script>
+    <script src="./evaluation.js?v=20261220h" defer></script>
+    <script src="./whatsapp.js?v=20261221b" defer></script>
+    <script src="./developers.js?v=20261222b" defer></script>
   </body>
 </html>

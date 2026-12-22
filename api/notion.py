@@ -1,7 +1,8 @@
 """Notion connection, page search, playbooks and campaign <-> playbook links.
 
 The Notion token is a secret: stored in user_integrations, never returned
-(only a masked form) and never logged. Read-only: nothing is written to Notion.
+(only a masked form) and never logged. Nothing here writes to Notion; loss reports
+are exported by api/loss_reports.py to the page chosen with PUT /notion/reports-page.
 """
 
 import logging
@@ -30,7 +31,9 @@ from schemas.notion import (
     PlaybookDetail,
     PlaybookRef,
     PlaybookSummary,
+    ReportsPageUpdate,
 )
+from services.loss_export import reports_page
 from services.notion_playbooks import (
     PROVIDER,
     digest_counts,
@@ -79,6 +82,7 @@ def _integration_response(row: UserIntegration | None) -> NotionIntegrationRespo
         workspace_name=config.get("workspace_name"),
         bot_name=config.get("bot_name"),
         token_masked=mask_token(token),
+        reports_page=reports_page(row),
     )
 
 
@@ -164,9 +168,40 @@ async def put_notion(
         row = UserIntegration(user_id=user.id, provider=PROVIDER, config=config, enabled=True)
         db.add(row)
     else:
+        # A new token for the same workspace keeps the chosen loss reports page.
+        if reports_page(row) and (row.config or {}).get("workspace_name") == config["workspace_name"]:
+            config["reports_page"] = reports_page(row)
         row.config = config
         row.enabled = True
         row.updated_at = datetime.now(UTC)
+    await db.commit()
+    return _integration_response(row)
+
+
+@integration_router.put("/notion/reports-page", response_model=NotionIntegrationResponse)
+async def put_reports_page(
+    payload: ReportsPageUpdate, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> NotionIntegrationResponse:
+    """Choose the page loss reports are created under; null clears it."""
+    token = await _require_token(db, user.id)
+    chosen = None
+    if payload.page_id:
+        page_id = normalize_page_id(payload.page_id)
+        if page_id is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That is not a Notion page id")
+        try:
+            async with NotionClient(token) as client:
+                page = await client.get_page(page_id)
+        except NotionError as exc:
+            logger.info("[Notion] failed: %s %s", exc.status, exc.code)
+            code = status.HTTP_400_BAD_REQUEST if exc.status in (400, 401, 403, 404) else status.HTTP_502_BAD_GATEWAY
+            raise HTTPException(status_code=code, detail=friendly_error(exc)) from None
+        if NotionClient.is_trashed(page):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This page is in the Notion trash")
+        chosen = {"id": page_id, "title": NotionClient.page_title(page) or "Untitled"}
+    row = await get_notion_integration(db, user.id)
+    row.config = {**{k: v for k, v in (row.config or {}).items() if k != "reports_page"}, **({"reports_page": chosen} if chosen else {})}
+    row.updated_at = datetime.now(UTC)
     await db.commit()
     return _integration_response(row)
 

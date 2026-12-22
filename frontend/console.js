@@ -63,16 +63,31 @@ function setSection(name) {
     Leads.init();
   }
   if (sectionName === "agents") {
-    AgentsDashboard.init();
+    AgentsDashboard.start();
     PipelineRuns.start();
   } else {
+    AgentsDashboard.stop();
     PipelineRuns.stop();
+  }
+  if (sectionName === "dashboard") {
+    Dashboard.load();
+  }
+  if (sectionName === "analytics") {
+    Analytics.load();
   }
   if (sectionName === "messages") {
     MessagesPage.load();
   }
   if (sectionName === "signals") {
     Signals.load();
+  }
+  if (sectionName === "insights") {
+    Insights.load();
+  }
+  if (sectionName === "evaluation") {
+    EvalUI.load();
+  } else if (typeof EvalUI !== "undefined") {
+    EvalUI.stopPolling();
   }
   if (sectionName === "settings") {
     EmailState.load();
@@ -329,39 +344,45 @@ function statusBlock(campaign) {
   `;
 }
 
+// Agents page cards (Feature 20): Idle/Running badge, last run and 24h stats, polled while the page is open.
 const AgentsDashboard = {
-  initialized: false,
+  timer: null,
+  POLL_MS: 10000,
 
-  async init() {
-    if (this.initialized) return;
-    this.initialized = true;
-    await this.refreshPersonaBuilder();
+  start() {
+    this.stop();
+    this.refresh();
+    this.timer = window.setInterval(() => this.refresh(), this.POLL_MS);
   },
 
-  async refreshPersonaBuilder() {
-    const card = document.querySelector('[data-agent-card="persona_builder"]');
-    const lastRun = card?.querySelector("[data-agent-last-run]");
-    if (!lastRun) return;
+  stop() {
+    if (this.timer) window.clearInterval(this.timer);
+    this.timer = null;
+  },
 
+  async refresh() {
+    let data;
     try {
-      const data = await apiFetch("/leads?limit=200&offset=0", { method: "GET" });
-      const personaLeads = (data.items || []).filter((lead) => lead.has_persona);
-      let latest = null;
-      for (const lead of personaLeads) {
-        const runs = await apiFetch(`/leads/${lead.id}/agent-runs`, { method: "GET" });
-        const completed = (runs || [])
-          .filter((run) => run.agent_name === "persona_builder" && run.status === "completed")
-          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
-        if (completed && (!latest || new Date(completed.created_at) > new Date(latest.created_at))) {
-          latest = completed;
-        }
-      }
-      lastRun.innerHTML = latest
-        ? `<b>Last run:</b> ${escapeHtml(Leads.timeAgo(latest.created_at))}`
-        : "<b>Last run:</b> Never";
+      data = await apiFetch("/analytics/agent-status", { method: "GET" });
     } catch {
-      lastRun.innerHTML = "<b>Last run:</b> Never";
+      return;
     }
+    Object.values(data.agents || {}).forEach((agent) => {
+      const card = document.querySelector(`[data-agent-card="${agent.agent}"]`);
+      if (!card) return;
+      const badge = card.querySelector("[data-agent-badge]");
+      if (badge) {
+        badge.textContent = agent.running ? "Running" : "Idle";
+        badge.classList.toggle("is-running", agent.running);
+      }
+      const last = card.querySelector("[data-agent-last-run]");
+      if (last) last.innerHTML = `<b>Last run:</b> ${agent.last_run ? escapeHtml(Leads.timeAgo(agent.last_run)) : "Never"}`;
+      const stats = card.querySelector("[data-agent-stats]");
+      if (stats) {
+        const ok = agent.success_24h.rate == null ? "" : `, ${Math.round(agent.success_24h.rate * 100)}% ok`;
+        stats.textContent = `24h: ${plural(agent.runs_24h, "run")}${ok}`;
+      }
+    });
   },
 };
 
@@ -397,10 +418,6 @@ const Campaigns = {
     const empty = $("#campaignEmpty");
     const table = $("#campaignTableWrap");
     const body = $("#campaignTableBody");
-
-    const activeCount = this.items.filter((campaign) => campaign.status === "active").length;
-    const statCampaigns = $("#stat-campaigns");
-    if (statCampaigns) statCampaigns.textContent = activeCount;
 
     if (!this.items.length) {
       empty?.removeAttribute("hidden");
@@ -1138,8 +1155,6 @@ const Leads = {
   render() {
     const badge = $("#leadCountBadge");
     if (badge) badge.textContent = `${this.total} ${this.total === 1 ? "lead" : "leads"}`;
-    const statLeads = $("#stat-leads");
-    if (statLeads) statLeads.textContent = this.total;
 
     const showing = $("#leadShowingText");
     if (showing) {
@@ -1751,6 +1766,8 @@ const Leads = {
     LeadHubspot.open(this.selectedLead);
     LeadPipeline.open(this.selectedLead);
     LeadMemory.open(this.selectedLead);
+    LeadLoss.open(this.selectedLead);
+    if (typeof LeadWhatsAppTab !== "undefined") LeadWhatsAppTab.open(this.selectedLead);
 
     const overlay = $("#leadPanelOverlay");
     const panel = $("#leadDetailPanel");
@@ -1779,6 +1796,7 @@ const Leads = {
     this.renderAgentRuns();
     LeadHubspot.mount();
     LeadPipeline.mount();
+    LeadLoss.mount();
   },
 
   renderBasicPanel(lead) {
@@ -1942,6 +1960,7 @@ const Leads = {
     overview.querySelectorAll("[data-persona-action]").forEach((button) => {
       button.addEventListener("click", () => {
         if (button.dataset.personaAction === "rebuild") this.buildPersona(lead, { force: true });
+        if (button.dataset.personaAction === "eval-case") EvalUI.saveLeadCase(lead.id, button);
       });
     });
   },
@@ -2163,6 +2182,7 @@ const Leads = {
         <button class="btn-outline persona-rebuild-btn" type="button" data-persona-action="rebuild" ${isBuilding ? "disabled" : ""}>
           ${isBuilding ? '<span class="btn-spinner"></span>Rebuilding Persona...' : '&#8635; Rebuild Persona'}
         </button>
+        <button class="link-button eval-save-link" type="button" data-persona-action="eval-case" title="Snapshot this lead as a fictional-safe writer test case">Save as evaluation case</button>
       </section>
     `;
   },
@@ -2363,14 +2383,17 @@ const Leads = {
       overview: "#leadTabOverview",
       messages: "#leadTabMessages",
       memory: "#leadTabMemory",
+      whatsapp: "#leadTabWhatsApp",
       "agent-runs": "#leadTabAgentRuns",
     };
     Object.entries(panels).forEach(([key, selector]) => {
       $(selector)?.classList.toggle("is-active", key === name);
     });
+    if (typeof LeadWhatsAppTab !== "undefined") LeadWhatsAppTab.tabChanged(name === "whatsapp");
   },
 
   closePanel() {
+    if (typeof LeadWhatsAppTab !== "undefined") LeadWhatsAppTab.stop();
     const overlay = $("#leadPanelOverlay");
     const panel = $("#leadDetailPanel");
     overlay?.classList.remove("is-visible");
@@ -2384,6 +2407,7 @@ const Leads = {
     this.selectedAgentRuns = [];
     LeadPipeline.close();
     LeadMemory.close();
+    LeadLoss.close();
   },
 
   showModal(selector) {
@@ -3615,9 +3639,9 @@ const NotionSettings = {
     if (!this.status) return;
     if (!this.status.connected) {
       card.innerHTML = `
-        <div class="email-settings-head"><strong>Notion</strong><small>Read your messaging playbook</small></div>
+        <div class="email-settings-head"><strong>Notion</strong><small>Playbooks and loss reports</small></div>
         <ol class="slack-steps">
-          <li>Go to <a href="https://www.notion.so/my-integrations" target="_blank" rel="noopener noreferrer">notion.so/my-integrations</a> and create a <strong>New integration</strong>.</li>
+          <li>Go to <a href="https://www.notion.so/my-integrations" target="_blank" rel="noopener noreferrer">notion.so/my-integrations</a> and create a <strong>New integration</strong>. To send loss reports to Notion, give it the <strong>Insert content</strong> capability.</li>
           <li>Copy the <strong>Internal Integration Token</strong>.</li>
           <li>Open your playbook page in Notion, click the <strong>...</strong> menu &gt; <strong>Connections</strong> and add your integration; it can only read pages you share, and sharing a page also shares its sub-content.</li>
         </ol>
@@ -3633,7 +3657,7 @@ const NotionSettings = {
           </div>
           <p class="field-error" id="notionConnectError" role="alert">${escapeHtml(this.connectError)}</p>
         </div>
-        <p class="email-settings-muted">Read-only: Proscout never writes to Notion.</p>
+        <p class="email-settings-muted">Proscout only writes to Notion when you send a loss report.</p>
       `;
       return;
     }
@@ -3645,6 +3669,7 @@ const NotionSettings = {
       </div>
       <div class="email-settings-row"><span>Workspace</span><strong>${escapeHtml(s.workspace_name || s.bot_name || "Connected workspace")}</strong></div>
       <div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>
+      ${notionReportsRow(s)}
       ${
         this.confirmingDisconnect
           ? `<div class="slack-confirm" role="group" aria-label="Confirm disconnect">
@@ -3656,7 +3681,7 @@ const NotionSettings = {
               <button class="btn-ghost" type="button" data-notion-action="ask-disconnect">Disconnect</button>
             </div>`
       }
-      <p class="email-settings-muted">Read-only: Proscout never writes to Notion. Manage playbooks under Settings &gt; Playbooks.</p>
+      <p class="email-settings-muted">Proscout only writes to Notion when you send a loss report. Manage playbooks under Settings &gt; Playbooks.</p>
     `;
   },
 };
@@ -4056,7 +4081,8 @@ const LeadMessages = {
     const leadId = this.leadId;
     try {
       const items = await apiFetch(`/leads/${leadId}/messages`, { method: "GET" });
-      if (leadId === this.leadId) this.items = items || [];
+      // WhatsApp messages live in the WhatsApp tab, not with the email drafts.
+      if (leadId === this.leadId) this.items = (items || []).filter((m) => m.channel !== "whatsapp");
     } catch (error) {
       this.items = [];
       showToast(error.message, null, { error: true });
@@ -4421,6 +4447,7 @@ const MessagesPage = {
           <tbody>
             ${this.items
               .map((m) => {
+                if (m.channel === "whatsapp" && typeof whatsappMessageRow === "function") return whatsappMessageRow(m);
                 if (m.direction === "inbound") return inboundReplyRow(m);
                 const sent = isSentMessage(m);
                 const when = sent ? m.sent_at : m.created_at;
@@ -4648,6 +4675,7 @@ const LeadSequence = {
       () => apiFetch(`/leads/${leadId}/outcome`, { method: "POST", body: JSON.stringify({ outcome }) }),
       `Marked as ${label}`,
     );
+    if (outcome === "lost") LeadLoss.watch(leadId);
     try {
       const lead = await apiFetch(`/leads/${leadId}`, { method: "GET" });
       if (Leads.selectedLead?.id === lead.id) {
@@ -5570,7 +5598,22 @@ const PIPELINE_AGENT_LABELS = {
   message_writer: "Message Writer",
   user: "You",
 };
-const PIPELINE_TRIGGER_LABELS = { manual: "Manual", signal: "Signal", resume: "Resume" };
+const PIPELINE_TRIGGER_LABELS = { manual: "Manual", signal: "Signal", resume: "Resume", api: "API", a2a: "A2A" };
+
+// Public API / A2A runs get a chip (Feature 23). A resume of an A2A task keeps its A2A chip.
+const PIPELINE_SOURCE_CHIPS = { api: "api", a2a: "a2a", public_api: "api" };
+function pipelineTriggerCell(run, sources = {}) {
+  const chip = PIPELINE_SOURCE_CHIPS[run.trigger] || PIPELINE_SOURCE_CHIPS[sources[run.id]];
+  const label = run.trigger === "api" || run.trigger === "a2a" ? "" : escapeHtml(PIPELINE_TRIGGER_LABELS[run.trigger] || run.trigger);
+  return `${label}${chip ? ` <span class="pipe-chip is-trigger-${chip}">${chip}</span>` : ""}`;
+}
+async function pipelineRunSources() {
+  try {
+    return await apiFetch("/developer/run-sources", { method: "GET" });
+  } catch {
+    return {};
+  }
+}
 const PIPELINE_STATUS_LABELS = {
   queued: "Queued",
   running: "Running",
@@ -5704,6 +5747,12 @@ const PipelineMessages = {
     if (!runId) return;
     const log = $("#agentMessagesLog");
     $("#agentMessagesContext").innerHTML = `Context id <code>${escapeHtml(runId)}</code>`;
+    Promise.all([apiFetch(`/pipeline/runs/${runId}`, { method: "GET" }), pipelineRunSources()])
+      .then(([run, sources]) => {
+        const chip = PIPELINE_SOURCE_CHIPS[run.trigger] || PIPELINE_SOURCE_CHIPS[sources[run.id]];
+        if (chip) $("#agentMessagesContext").innerHTML += ` <span class="pipe-chip is-trigger-${chip}">${chip}</span>`;
+      })
+      .catch(() => {});
     log.innerHTML = '<div class="panel-empty">Loading...</div>';
     $("#agentMessagesModal")?.removeAttribute("hidden");
     try {
@@ -6020,6 +6069,7 @@ const PipelineRuns = {
       const [runs, budget] = await Promise.all([
         apiFetch("/pipeline/runs?limit=20", { method: "GET" }),
         apiFetch("/pipeline/budget", { method: "GET" }),
+        pipelineRunSources().then((sources) => { this.sources = sources; }),
       ]);
       $("#pipelineRunsBudget").textContent = `${budget.runs_today} of ${budget.daily_cap} runs today · ${budget.running} running`;
       table.innerHTML = runs.length ? this.tableTemplate(runs) : '<div class="panel-empty">No pipeline runs yet. Open a lead and click Run pipeline.</div>';
@@ -6040,7 +6090,7 @@ const PipelineRuns = {
         return `
           <tr>
             <td><strong>${escapeHtml(run.company_name || "Lead")}</strong>${run.contact_name ? `<span>${escapeHtml(run.contact_name)}</span>` : ""}</td>
-            <td>${escapeHtml(PIPELINE_TRIGGER_LABELS[run.trigger] || run.trigger)}</td>
+            <td>${pipelineTriggerCell(run, this.sources)}</td>
             <td>${pipelineStatusChip(run.status)}</td>
             <td><div class="pipe-dots">${dots}</div></td>
             <td>${escapeHtml(formatDuration(run.duration_ms) || "-")}</td>
@@ -6052,6 +6102,577 @@ const PipelineRuns = {
     return `<table class="pipeline-runs-table">
       <thead><tr><th>Lead</th><th>Trigger</th><th>Status</th><th>Steps</th><th>Duration</th><th>Started</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table>`;
+  },
+};
+
+// ---------------------------------------------------------------- Dashboard (Feature 20)
+
+const ACTIVITY_ICONS = {
+  email_sent: '<path d="M4 6h16v12H4zM4 7l8 6 8-6" />',
+  reply: '<path d="M10 8 5 12l5 4M5 12h9a5 5 0 0 1 5 5v1" />',
+  lead_added: '<path d="M16 11a4 4 0 1 0-8 0M4 20a6 6 0 0 1 12 0M19 8v6M16 11h6" />',
+  research: '<path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l4 4" />',
+  signal: '<path d="M13 2 5 14h6l-1 8 9-13h-6z" />',
+  pipeline: '<path d="M5 6h4v4H5zM15 14h4v4h-4zM9 8h4a2 2 0 0 1 2 2v4" />',
+  loss_report: '<path d="M4 20V4M4 20h16M8 9l4 4 3-3 5 5" />',
+};
+
+const Dashboard = {
+  seq: 0,
+
+  async load() {
+    const seq = ++this.seq;
+    const [overview, activity] = await Promise.all([
+      apiFetch("/analytics/overview?days=30&mode=auto", { method: "GET" }).catch(() => null),
+      apiFetch("/analytics/activity?limit=20", { method: "GET" }).catch(() => null),
+    ]);
+    if (seq !== this.seq) return;
+    if (overview?.dashboard) {
+      const d = overview.dashboard;
+      const set = (id, value) => {
+        const el = $(id);
+        if (el) el.textContent = value;
+      };
+      set("#stat-leads", d.total_leads);
+      set("#stat-campaigns", d.active_campaigns);
+      set("#stat-emails", d.emails_sent);
+      set("#stat-meetings", d.meetings_booked);
+      const emailNote = $("#stat-emails")?.parentElement?.querySelector("small");
+      if (emailNote) {
+        emailNote.textContent = overview.mode_resolved === "live" ? "live outreach" : "includes test-mode sends";
+      }
+    }
+    this.renderActivity(activity?.items || []);
+  },
+
+  renderActivity(items) {
+    const feed = $("#activityFeed");
+    const empty = $("#activityEmpty");
+    if (!feed || !empty) return;
+    feed.hidden = !items.length;
+    empty.hidden = Boolean(items.length);
+    feed.innerHTML = items
+      .map((item) => `<li>
+        <button type="button" class="activity-item" ${item.lead_id ? `data-activity-lead="${escapeHtml(item.lead_id)}"` : "disabled"}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">${ACTIVITY_ICONS[item.type] || ACTIVITY_ICONS.pipeline}</svg>
+          <span>${escapeHtml(item.text)}</span>
+          <time datetime="${escapeHtml(item.at)}">${escapeHtml(Leads.timeAgo(item.at))}</time>
+        </button></li>`)
+      .join("");
+    feed.querySelectorAll("[data-activity-lead]").forEach((button) => {
+      button.addEventListener("click", () => {
+        setSection("leads");
+        Leads.openPanel({ id: button.dataset.activityLead });
+      });
+    });
+  },
+};
+
+// ---------------------------------------------------------------- Analytics page (Feature 20)
+
+const ANALYTICS_KPIS = [
+  ["leads_added", "Leads added"],
+  ["contacted", "Contacted"],
+  ["emails_sent", "Emails sent"],
+  ["replies", "Replies"],
+  ["reply_rate", "Reply rate", true],
+  ["meetings", "Meetings booked"],
+  ["tracking_coverage", "Tracking coverage", true],
+  ["delivery_rate", "Delivery rate", true],
+  ["open_rate", "Open rate (rough signal)", true],
+  ["pipeline_runs_completed", "Pipeline runs completed"],
+  ["signals_approved", "Signals approved"],
+];
+const ANALYTICS_AGENT_NAMES = {
+  signal_watcher: "Signal Watcher",
+  lead_researcher: "Lead Researcher",
+  contact_finder: "Contact Finder",
+  persona_builder: "Persona Builder",
+  message_writer: "Message Writer",
+  followup_writer: "Follow-up Writer",
+  outreach_executor: "Outreach Executor",
+  followup_scheduler: "Follow-up Scheduler",
+  crm_logger: "CRM Logger",
+  lost_deal_analyzer: "Lost Deal Analyzer",
+};
+const ANALYTICS_ENDPOINTS = {
+  overview: ["overview", "campaigns"],
+  messages: ["messages"],
+  scoring: ["scoring"],
+  agents: ["agents"],
+  signals: ["signals"],
+};
+
+function aPct(rate, digits = 1) {
+  if (rate == null) return "n/a";
+  const value = rate * 100;
+  return `${value.toFixed(value === 0 || value === 100 ? 0 : digits)}%`;
+}
+
+function aNum(value) {
+  return value == null ? "n/a" : Number(value).toLocaleString("en-US");
+}
+
+function aMs(ms) {
+  if (ms == null) return "n/a";
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function aLowSample(block) {
+  return block?.low_sample ? '<span class="memory-chip warn" title="Too few to rely on">low sample</span>' : "";
+}
+
+// A rate with its count, interval and sample size. "n/a" when nothing to divide by.
+function aRate(block, { compact = false } = {}) {
+  if (!block) return '<span class="analytics-na">n/a</span>';
+  if (block.rate == null) return `<span class="analytics-na" title="No data to divide by">n/a</span> <small class="analytics-sub">n=0</small>`;
+  const interval = `95% CI ${aPct(block.ci_low, 0)} to ${aPct(block.ci_high, 0)}`;
+  return `<b>${aPct(block.rate)}</b> <small class="analytics-sub" title="${interval}">${block.numerator}/${block.denominator}${compact ? "" : ` &middot; ${interval}`}</small> ${aLowSample(block)}`;
+}
+
+function aTag(label, source) {
+  const cls = label === "exact" ? "good" : label === "estimated" ? "warn" : "";
+  return `<span class="memory-chip ${cls} analytics-tag" title="${escapeHtml(source || "")}">${escapeHtml(label)}</span>`;
+}
+
+function aWords(value) {
+  return capitalize(String(value ?? "").replace(/_/g, " "));
+}
+
+const Analytics = {
+  tab: "overview",
+  days: 30,
+  campaignId: "",
+  mode: "auto",
+  includeDemo: false,
+  campaigns: [],
+  devMode: false,
+  data: {},
+  loading: false,
+  error: "",
+  seq: 0,
+  hidden: new Set(),
+  showTable: false,
+  wired: false,
+  updatedTimer: null,
+
+  get visible() {
+    return $("#section-analytics")?.classList.contains("is-active");
+  },
+
+  async load() {
+    this.wire();
+    const [campaigns, config] = await Promise.all([
+      apiFetch("/campaigns", { method: "GET" }).catch(() => []),
+      SequenceConfig.get(),
+    ]);
+    this.campaigns = Array.isArray(campaigns) ? campaigns : campaigns?.items || [];
+    this.devMode = Boolean(config.dev_mode);
+    await this.fetch();
+  },
+
+  wire() {
+    if (this.wired) return;
+    this.wired = true;
+    $$("[data-analytics-tab]").forEach((button) =>
+      button.addEventListener("click", () => {
+        this.tab = button.dataset.analyticsTab;
+        $$("[data-analytics-tab]").forEach((b) => b.classList.toggle("is-active", b === button));
+        this.fetch();
+      }),
+    );
+    $("#section-analytics")?.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-analytics-action]")?.dataset.analyticsAction;
+      if (action === "refresh") this.fetch(true);
+      if (action === "add-demo") this.demo("POST");
+      if (action === "remove-demo") this.demo("DELETE");
+      const series = event.target.closest("[data-series]")?.dataset.series;
+      if (series) {
+        if (this.hidden.has(series)) this.hidden.delete(series);
+        else this.hidden.add(series);
+        this.renderBody();
+      }
+      if (event.target.closest("[data-analytics-table]")) {
+        this.showTable = !this.showTable;
+        this.renderBody();
+      }
+    });
+    $("#analyticsFilters")?.addEventListener("change", (event) => {
+      const el = event.target;
+      if (el.name === "days") this.days = Number(el.value);
+      if (el.name === "campaign") this.campaignId = el.value;
+      if (el.name === "mode") this.mode = el.value;
+      if (el.name === "demo") this.includeDemo = el.checked;
+      this.fetch();
+    });
+    this.updatedTimer = window.setInterval(() => this.renderUpdated(), 30000);
+  },
+
+  params(fresh) {
+    const params = new URLSearchParams({ days: this.days, mode: this.mode });
+    if (this.campaignId) params.set("campaign_id", this.campaignId);
+    if (this.includeDemo) params.set("include_demo", "true");
+    if (fresh) params.set("fresh", "true");
+    return params;
+  },
+
+  async fetch(fresh = false) {
+    const seq = ++this.seq;
+    this.loading = true;
+    this.error = "";
+    this.renderBody();
+    try {
+      const names = ANALYTICS_ENDPOINTS[this.tab];
+      const results = await Promise.all(
+        names.map((name) => apiFetch(`/analytics/${name}?${this.params(fresh)}`, { method: "GET" })),
+      );
+      if (seq !== this.seq) return;
+      this.data = Object.fromEntries(names.map((name, i) => [name, results[i]]));
+    } catch (error) {
+      if (seq !== this.seq) return;
+      this.error = error.message;
+      this.data = {};
+    }
+    this.loading = false;
+    this.render();
+  },
+
+  get main() {
+    return this.data[ANALYTICS_ENDPOINTS[this.tab][0]];
+  },
+
+  render() {
+    this.renderFilters();
+    this.renderBanner();
+    this.renderUpdated();
+    this.renderBody();
+    const dev = $("#analyticsDev");
+    if (dev) dev.hidden = !this.devMode;
+  },
+
+  renderUpdated() {
+    const el = $("#analyticsUpdated");
+    const at = this.main?.generated_at;
+    if (el) el.textContent = at ? `Updated ${Leads.timeAgo(at)}${this.main.cached ? " (cached)" : ""}` : "";
+  },
+
+  renderFilters() {
+    const el = $("#analyticsFilters");
+    if (!el) return;
+    const option = (value, label, current) =>
+      `<option value="${escapeHtml(value)}" ${String(value) === String(current) ? "selected" : ""}>${escapeHtml(label)}</option>`;
+    const hasDemo = this.main?.has_demo;
+    el.innerHTML = `
+      <label class="analytics-filter">Range <select name="days">${[7, 30, 90].map((d) => option(d, `Last ${d} days`, this.days)).join("")}</select></label>
+      <label class="analytics-filter">Campaign <select name="campaign">${option("", "All campaigns", this.campaignId)}${this.campaigns
+        .filter((c) => this.includeDemo || !String(c.name || "").startsWith("[DEMO]"))
+        .map((c) => option(c.id, c.name, this.campaignId))
+        .join("")}</select></label>
+      <label class="analytics-filter">Mode <select name="mode">${[["auto", "Auto"], ["all", "All"], ["live", "Live"], ["test", "Test"]]
+        .map(([v, l]) => option(v, l, this.mode))
+        .join("")}</select></label>
+      ${hasDemo || this.includeDemo ? `<label class="analytics-switch"><input type="checkbox" name="demo" ${this.includeDemo ? "checked" : ""}/> Show demo data</label>` : ""}`;
+  },
+
+  renderBanner() {
+    const el = $("#analyticsBanner");
+    if (!el) return;
+    const d = this.main;
+    const show = d && d.mode_resolved === "all" && d.counts.test_sent > 0;
+    el.hidden = !show;
+    if (show) {
+      el.textContent = `Includes ${plural(d.counts.test_sent, "test-mode email")} delivered to your own inbox. Real outreach metrics appear once you send in live mode.`;
+    }
+  },
+
+  skeleton() {
+    return `<div class="analytics-skeleton">${'<div class="skeleton analytics-skel-card"></div>'.repeat(4)}
+      <div class="skeleton analytics-skel-wide"></div><div class="skeleton analytics-skel-wide"></div></div>`;
+  },
+
+  empty(title, text) {
+    return `<div class="empty-state page-empty analytics-empty">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-8" /></svg>
+      <strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>`;
+  },
+
+  // Live mode with nothing sent in live mode: an empty state, not a page of zeros.
+  liveEmpty(d) {
+    const live = d.counts.live_sent + (d.include_demo ? d.counts.demo_sent : 0);
+    return d.mode_resolved === "live" && live === 0;
+  },
+
+  renderBody() {
+    const body = $("#analyticsBody");
+    if (!body) return;
+    if (this.loading && !this.main) {
+      body.innerHTML = this.skeleton();
+      return;
+    }
+    body.classList.toggle("is-loading", this.loading);
+    if (this.error) {
+      body.innerHTML = `<p class="msg-error">Could not load analytics: ${escapeHtml(this.error)}</p>`;
+      return;
+    }
+    const d = this.main;
+    if (!d) return;
+    if (this.liveEmpty(d) && this.tab !== "agents") {
+      body.innerHTML = this.empty("No live emails in this range", "Real outreach metrics appear once you send in live mode. Switch Mode to All or Test to see test sends.");
+      return;
+    }
+    const render = {
+      overview: () => this.overviewHtml(d),
+      messages: () => this.messagesHtml(d),
+      scoring: () => this.scoringHtml(d),
+      agents: () => this.agentsHtml(d),
+      signals: () => this.signalsHtml(d),
+    }[this.tab];
+    body.innerHTML = render();
+    if (this.tab === "overview" && !this.showTable) this.drawLine(d);
+  },
+
+  card(title, inner, extra = "") {
+    return `<article class="dashboard-card analytics-card ${extra}"><h3>${title}</h3>${inner}</article>`;
+  },
+
+  table(head, rows, empty = "No data in this range.") {
+    if (!rows.length) return `<p class="email-settings-muted">${escapeHtml(empty)}</p>`;
+    return `<div class="campaign-table-wrap analytics-table-wrap"><table class="campaign-table analytics-table">
+      <thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  },
+
+  // ---------------- overview
+
+  changeHtml(kpi, isRate) {
+    const c = kpi.change;
+    if (!c || c.delta == null) return '<small class="analytics-change">no previous data</small>';
+    if (c.delta === 0) return '<small class="analytics-change">same as previous period</small>';
+    const up = c.delta > 0;
+    const text = isRate
+      ? `${up ? "+" : ""}${(c.delta * 100).toFixed(1)} pts`
+      : `${up ? "+" : ""}${aNum(c.delta)}${c.pct != null ? ` (${up ? "+" : ""}${Math.round(c.pct * 100)}%)` : ""}`;
+    return `<small class="analytics-change ${up ? "is-up" : "is-down"}">${up ? "&#9650;" : "&#9660;"} ${text} vs previous ${this.days} days</small>`;
+  },
+
+  kpiHtml(d) {
+    const coverage = d.kpis.tracking_coverage.value;
+    return `<div class="analytics-kpis">${ANALYTICS_KPIS.map(([key, label, isRate]) => {
+      const kpi = d.kpis[key];
+      if ((key === "delivery_rate" || key === "open_rate") && kpi.value == null) {
+        return `<article class="analytics-kpi is-muted"><span>${escapeHtml(label)}</span><strong>Not tracked</strong>
+          <small class="analytics-sub">No delivery webhook events for these emails (coverage ${aPct(coverage?.rate)}).</small></article>`;
+      }
+      const value = isRate
+        ? `<strong>${aPct(kpi.value?.rate)}</strong><small class="analytics-sub">${kpi.value?.denominator ? `${kpi.value.numerator}/${kpi.value.denominator} &middot; 95% CI ${aPct(kpi.value.ci_low, 0)} to ${aPct(kpi.value.ci_high, 0)}` : "nothing to measure yet"}</small> ${kpi.value?.denominator ? aLowSample(kpi.value) : ""}`
+        : `<strong>${aNum(kpi.value)}</strong>`;
+      const covNote = (key === "delivery_rate" || key === "open_rate") ? `<small class="analytics-sub">coverage ${aPct(coverage?.rate)}</small>` : "";
+      return `<article class="analytics-kpi"><span>${escapeHtml(label)}</span>${value}${covNote}${this.changeHtml(kpi, isRate)}</article>`;
+    }).join("")}</div>`;
+  },
+
+  funnelHtml(d) {
+    const stages = d.funnel.stages.map((s) => ({
+      label: s.label,
+      count: s.count,
+      note: s.note,
+      sub: s.count == null || !s.from_previous
+        ? s.count == null ? "" : ""
+        : `${aPct(s.from_previous.rate, 0)} of previous &middot; ${aPct(s.from_added?.rate, 0)} of added`,
+    }));
+    const note = d.funnel.has_tracking
+      ? "Delivered and Opened count only contacted leads whose emails have delivery tracking. Opens are a rough signal, not reads."
+      : "Delivered and Opened need delivery webhooks (Resend). None of these emails have tracking events, so those stages are not shown.";
+    return this.card("Funnel <small>leads added in range</small>", `${Charts.funnel(stages)}<p class="analytics-note">${note}</p>`);
+  },
+
+  drawLine(d) {
+    const el = $("#analyticsLine");
+    if (!el) return;
+    const series = d.daily.series
+      .map((s, i) => ({ ...s, color: Charts.colorFor(i) }))
+      .filter((s) => !this.hidden.has(s.key));
+    Charts.line(el, { days: d.daily.days, series });
+  },
+
+  dailyHtml(d) {
+    const legend = d.daily.series
+      .map((s, i) => `<button type="button" class="chart-legend-item ${this.hidden.has(s.key) ? "is-off" : ""}" data-series="${s.key}" aria-pressed="${!this.hidden.has(s.key)}">
+        <i style="background:${Charts.colorFor(i)}"></i>${escapeHtml(s.label)}</button>`)
+      .join("");
+    const table = this.showTable
+      ? this.table(["Day", ...d.daily.series.map((s) => escapeHtml(s.label))],
+        d.daily.days.map((day, i) => [escapeHtml(day), ...d.daily.series.map((s) => s.values[i])]).reverse())
+      : '<div id="analyticsLine" class="analytics-line"></div>';
+    return this.card(`Daily activity <small>${escapeHtml(d.range.tz)}</small>`, `
+      <div class="chart-legend">${legend}<button type="button" class="link-button" data-analytics-table>${this.showTable ? "Show chart" : "Show as table"}</button></div>
+      ${table}<p class="analytics-note">${escapeHtml(d.daily.note)}</p>`);
+  },
+
+  campaignsHtml() {
+    const c = this.data.campaigns;
+    if (!c) return "";
+    const rows = c.campaigns.map((r) => [
+      `<strong>${escapeHtml(r.name)}</strong>${r.demo ? ' <span class="memory-chip info">Demo</span>' : ""}`,
+      aNum(r.leads), aNum(r.researched), aNum(r.contacted), aRate(r.replied, { compact: true }), aNum(r.meetings),
+      aNum(r.lost), aNum(r.signals_approved), `${aNum(r.credits_used.value)} ${aTag("mixed", r.credits_used.source)}`,
+    ]);
+    return this.card("Campaigns", `${this.table(["Campaign", "Leads", "Researched", "Contacted", "Replied", "Meetings", "Lost", "Signals approved", "Credits"], rows, "No campaigns in this range.")}
+      <p class="analytics-note">${escapeHtml(c.note)}</p>`);
+  },
+
+  overviewHtml(d) {
+    if (!d.kpis.leads_added.value && !d.kpis.emails_sent.value && !d.dashboard.total_leads) {
+      return this.empty("Nothing to measure yet", "Add leads and send emails to see your funnel, reply rates and trends here.");
+    }
+    return `${this.kpiHtml(d)}<div class="analytics-grid">${this.funnelHtml(d)}${this.dailyHtml(d)}</div>${this.campaignsHtml()}`;
+  },
+
+  // ---------------- messages
+
+  messagesHtml(d) {
+    if (!d.variants.some((v) => v.sent) && !d.by_step.length) {
+      return this.empty("No sent emails in this range", "Variant, step and channel results appear after emails are sent.");
+    }
+    const tracked = d.variants.some((v) => v.tracked);
+    const variantRows = d.variants.map((v) => [
+      `<strong>${v.variant}</strong>${d.verdict.winner === v.variant ? ' <span class="memory-chip good">Winner</span>' : ""}`,
+      v.approaches.map((a) => `${escapeHtml(aWords(a.name))} <small class="analytics-sub">(${a.count})</small>`).join("<br>") || "n/a",
+      aNum(v.sent),
+      tracked ? aRate(v.delivery_rate, { compact: true }) : "not tracked",
+      tracked ? aRate(v.open_rate, { compact: true }) : "not tracked",
+      aRate(v.reply_rate),
+    ]);
+    const verdict = d.verdict.winner
+      ? `<span class="memory-chip good">Variant ${d.verdict.winner} is ahead</span>`
+      : `<span class="memory-chip">${escapeHtml(d.verdict.text)}</span>`;
+    const stepBars = Charts.bars(
+      d.by_step.map((s) => ({
+        label: `${s.label} (${s.sent} sent)`,
+        value: s.reply_rate.rate ?? 0,
+        muted: s.reply_rate.low_sample,
+        display: aRate(s.reply_rate, { compact: true }),
+        title: "Each reply is credited to the latest email sent before it.",
+      })),
+      { max: Math.max(0.05, ...d.by_step.map((s) => s.reply_rate.rate || 0)) },
+    );
+    const channelRows = d.by_channel.map((c) => [escapeHtml(aWords(c.channel)), aNum(c.sent), aRate(c.reply_rate)]);
+    const t = d.time_to_reply;
+    const ttr = t.n
+      ? `<div class="analytics-stat-row"><div><span>Median</span><strong>${t.median_hours} h</strong></div><div><span>Mean</span><strong>${t.mean_hours} h</strong></div><div><span>Replies measured</span><strong>${t.n}</strong></div></div>`
+      : '<p class="email-settings-muted">No replies to measure yet.</p>';
+    const quality = Object.values(d.writer_quality).map((q) => [
+      escapeHtml(q.label), aNum(q.drafts),
+      q.passed ? aRate(q.passed) : `<span class="analytics-na">${escapeHtml(q.note)}</span>`,
+      q.unverified_claims ? aRate(q.unverified_claims) : "n/a",
+    ]);
+    return `${this.card(`Initial email variants ${verdict}`, `${this.table(["Variant", "Approach", "Sent", "Delivered", "Opened", "Reply rate"], variantRows)}
+        <p class="analytics-note">${escapeHtml(d.verdict.rule)} ${escapeHtml(d.note)}</p>`)}
+      <div class="analytics-grid">
+        ${this.card("Replies by step", stepBars)}
+        ${this.card("Time to first reply", `${ttr}<p class="analytics-note">${escapeHtml(t.note)}</p>`)}
+      </div>
+      <div class="analytics-grid">
+        ${this.card("By channel", this.table(["Channel", "Sent", "Reply rate"], channelRows))}
+        ${this.card("Writer quality", `${this.table(["Drafts", "Written", "Passed quality check", "Unverified claims"], quality)}
+          <p class="analytics-note">Share of drafts written in this range that passed the quality check, and the share flagged for a claim not found in the research.</p>`)}
+      </div>`;
+  },
+
+  // ---------------- scoring
+
+  scoringHtml(d) {
+    if (!d.contacted) return this.empty("No contacted leads in this range", "Scoring comparisons appear once leads have been emailed.");
+    const tables = d.tables.map((t) => this.card(escapeHtml(t.label), this.table(
+      ["Group", "Contacted", "Reply rate"],
+      t.rows.map((r) => [escapeHtml(aWords(r.group)), aNum(r.contacted), aRate(r.reply_rate)]),
+    ))).join("");
+    return `<p class="analytics-caveat">${escapeHtml(d.note)} Groups under 5 leads are marked low sample.</p><div class="analytics-grid">${tables}</div>`;
+  },
+
+  // ---------------- agents and credits
+
+  agentsHtml(d) {
+    const agentRows = d.agents.map((a) => [
+      `<strong>${escapeHtml(ANALYTICS_AGENT_NAMES[a.agent] || aWords(a.agent))}</strong>`,
+      aNum(a.runs), aRate(a.success_rate, { compact: true }), aMs(a.avg_ms), aMs(a.p95_ms),
+      a.failures_7d ? `<span class="memory-chip bad">${a.failures_7d}</span>` : "0",
+      a.last_run ? escapeHtml(Leads.timeAgo(a.last_run)) : "never",
+      `${aNum(a.tokens.value)} ${aTag(a.tokens.label, a.tokens.source)}`,
+      a.cache_hit_rate ? aRate(a.cache_hit_rate, { compact: true }) : '<span class="analytics-na">not recorded</span>',
+    ]);
+    const p = d.pipeline;
+    const pipeline = p.runs
+      ? `<div class="analytics-stat-row">
+          <div><span>Completed</span><strong>${p.completed}</strong></div><div><span>Failed</span><strong>${p.failed}</strong></div>
+          <div><span>Needs input</span><strong>${p.input_required}</strong></div><div><span>Canceled</span><strong>${p.canceled}</strong></div>
+          <div><span>Avg duration</span><strong>${aMs(p.avg_ms)}</strong></div></div>
+          <p class="analytics-note">Completion ${aRate(p.completion_rate)}${p.most_common_stop ? `. Runs most often stop at <b>${escapeHtml(p.most_common_stop.step)}</b> (${p.most_common_stop.runs}).` : "."}</p>`
+      : '<p class="email-settings-muted">No pipeline runs in this range.</p>';
+    const saved = d.cache.credits_saved;
+    const cache = `<div class="analytics-stat-row"><div><span>Research cache hits</span><strong>${d.cache.research_hits}</strong></div>
+      <div><span>Persona cache hits</span><strong>${d.cache.persona_hits}</strong></div>
+      <div><span>Credits saved ${aTag(d.cache.label, d.cache.source)}</span><strong>${["apollo", "prospeo", "tavily"].map((k) => `${aNum(saved[k] || 0)} ${aWords(k)}`).join(" &middot; ")}</strong></div></div>`;
+    const providers = d.credits.providers.map((c) => `<div class="analytics-credit">
+        <div class="analytics-credit-head"><strong>${escapeHtml(aWords(c.provider))}</strong> ${aTag(c.label, c.source)}</div>
+        <div class="analytics-credit-nums"><span>${aNum(c.used)} <small>in range</small></span><span>${aNum(c.month_to_date)} <small>this month</small></span></div>
+        ${c.monthly_limit ? `${Charts.meter(c.month_to_date, c.monthly_limit)}<small class="analytics-sub">${aNum(c.remaining)} of ${aNum(c.monthly_limit)} left this month</small>`
+          : `<small class="analytics-sub">Monthly limit unknown. Set ${escapeHtml(c.limit_env)} to show what is left.</small>`}
+      </div>`).join("");
+    const ai = d.credits.ai;
+    const e = d.credits.efficiency;
+    const efficiency = `<div class="analytics-stat-row">
+      <div><span>Credits used</span><strong>${aNum(e.credits_used)}</strong></div>
+      <div><span>Per contacted lead</span><strong>${e.per_contacted_lead ?? "n/a"}</strong></div>
+      <div><span>Per reply</span><strong>${e.per_reply ?? "n/a"}</strong></div></div><p class="analytics-note">${escapeHtml(e.note)}</p>`;
+    const aiHtml = `<div class="analytics-stat-row">
+      <div><span>AI calls (${escapeHtml(ai.provider)}) ${aTag(ai.calls.label, ai.calls.source)}</span><strong>${aNum(ai.calls.value)}</strong><small class="analytics-sub">${aNum(ai.calls.month_to_date)} this month</small></div>
+      <div><span>Tokens ${aTag(ai.tokens.label, ai.tokens.source)}</span><strong>${aNum(ai.tokens.value)}</strong><small class="analytics-sub">${aNum(ai.tokens.month_to_date)} this month</small></div>
+      ${ai.cost ? `<div><span>Cost ${aTag(ai.cost.label, ai.cost.source)}</span><strong>${escapeHtml(ai.cost.text)}</strong></div>` : ""}</div>
+      ${ai.cost ? "" : '<p class="analytics-note">Set LLM_COST_PER_1M_TOKENS_USD to show a rough cost.</p>'}`;
+    return `${this.card("Agents", this.table(["Agent", "Runs", "Success", "Avg", "p95", "Failures (7d)", "Last run", "Tokens", "Cache hits"], agentRows, "No agent runs in this range."))}
+      <div class="analytics-grid">${this.card("Pipeline runs", pipeline)}${this.card("Cache", cache)}</div>
+      ${this.card("Credits by provider", `<div class="analytics-credits">${providers}</div>
+        <p class="analytics-note">Signal scans: ${d.credits.signal_scans.runs} runs, ${d.credits.signal_scans.credits} Tavily credits (included above). Hover a tag to see where a number comes from.</p>`)}
+      <div class="analytics-grid">${this.card("Efficiency", efficiency)}${this.card("AI usage", aiHtml)}</div>`;
+  },
+
+  // ---------------- signals
+
+  signalsHtml(d) {
+    if (!d.found && !d.scans.runs) return this.empty("No signals in this range", "Run a signal scan from a campaign to see how many signals you find and approve.");
+    const funnel = Charts.funnel(d.funnel.map((f) => ({ label: f.label, count: f.count })));
+    const rows = (list) => list.map((r) => [
+      escapeHtml(aWords(r.group)), aNum(r.found), aNum(r.approved), aRate(r.approval_rate, { compact: true }),
+      aRate(r.contacted, { compact: true }), aRate(r.replied, { compact: true }),
+    ]);
+    const head = ["Group", "Found", "Approved", "Approval rate", "Approved and contacted", "Contacted and replied"];
+    return `<div class="analytics-grid">
+        ${this.card("Signal funnel", `${funnel}<p class="analytics-note">Approval rate ${aRate(d.approval_rate)}. ${d.pending} waiting for review.</p>`)}
+        ${this.card("Scans", `<div class="analytics-stat-row"><div><span>Scans run</span><strong>${d.scans.runs}</strong></div><div><span>Failed</span><strong>${d.scans.failed}</strong></div><div><span>Tavily credits ${aTag(d.scans.label, d.scans.source)}</span><strong>${d.scans.credits}</strong></div></div>`)}
+      </div>
+      ${this.card("By type", this.table(head, rows(d.by_type)))}
+      ${this.card("By strength", this.table(head, rows(d.by_strength)))}
+      <p class="analytics-note">${escapeHtml(d.note)}</p>`;
+  },
+
+  // ---------------- dev demo data
+
+  async demo(method) {
+    try {
+      const result = await apiFetch("/dev/analytics/demo", { method });
+      const counts = result.added || result.removed || {};
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      this.includeDemo = method === "POST";
+      if (method !== "POST") this.campaignId = "";
+      this.campaigns = await apiFetch("/campaigns", { method: "GET" }).catch(() => this.campaigns);
+      await this.fetch(true);
+      Dashboard.load();
+      if (method === "POST") showToast(`Added demo data: ${counts.leads || 0} leads, ${counts.messages || 0} messages`);
+      else showToast(total ? `Removed ${plural(total, "demo row")}` : "No demo data to remove");
+    } catch (error) {
+      showToast(error.message, null, { error: true });
+    }
   },
 };
 
@@ -6085,6 +6706,7 @@ function bootConsole() {
   SlackSettings.load();
   HubSpotSettings.load();
   NotionSettings.load();
+  if (typeof WhatsAppSettings !== "undefined") WhatsAppSettings.load();
   Playbooks.load();
   Signals.loadBadge();
   checkApiHealth();

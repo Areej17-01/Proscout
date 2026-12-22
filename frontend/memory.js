@@ -5,6 +5,8 @@ const MEMORY_KINDS = {
   reply: { label: "Reply", cls: "reply", icon: '<path d="M10 8 5 12l5 4M5 12h9a5 5 0 0 1 5 5v1" />' },
   note: { label: "Note", cls: "note", icon: '<path d="M6 4h9l4 4v12H6zM9 11h7M9 15h5" />' },
   outcome: { label: "Outcome", cls: "outcome", icon: '<path d="M6 21V4M6 5h11l-2 4 2 4H6" />' },
+  // Only WhatsApp sends use message_sent (Feature 22).
+  message_sent: { label: "Sent (WhatsApp)", cls: "sent", icon: '<path d="M5 19l1-4a7 7 0 1 1 3 3zM9 10c1.2 2.4 2.6 3.8 5 5" />' },
 };
 const MEMORY_INTENTS = {
   interested: ["Interested", "good"],
@@ -195,6 +197,11 @@ const LeadMemory = {
                 ? `<button class="icon-button delete" type="button" data-memory-action="delete" data-id="${id}" aria-label="Delete note">${iconSvg("delete")}</button>`
                 : ""
             }
+            ${
+              item.kind === "reply"
+                ? `<button class="memory-more memory-eval" type="button" data-memory-action="eval-case" data-id="${id}" data-intent="${escapeHtml(item.intent || "")}">Save as eval case</button>`
+                : ""
+            }
           </div>
           <p class="memory-text">${escapeHtml(text)}</p>
           ${long ? `<button class="memory-more" type="button" data-memory-action="toggle" data-id="${id}">${open ? "Show less" : "Show more"}</button>` : ""}
@@ -268,6 +275,7 @@ const LeadMemory = {
       if (action === "add-note") MemoryModal.openNote(this.leadId);
       if (action === "log-reply") MemoryModal.openReply(this.leadId);
       if (action === "delete") this.deleteNote(id);
+      if (action === "eval-case") EvalUI.openReplyCase(id, button.dataset.intent);
       if (action === "clear-search") {
         this.query = "";
         this.results = null;
@@ -462,6 +470,7 @@ const MemoryModal = {
         this.busy = false;
         this.showResult(result);
         this.refreshLead(leadId);
+        if (result.analysis.intent === "unsubscribe") LeadLoss.watch(leadId);
       }
       LeadMemory.load();
       LeadMemory.refreshSoon();
@@ -513,6 +522,7 @@ const MemoryModal = {
       showToast(button.dataset.outcome === "lost" ? "Marked as Not interested" : "Marked as Meeting booked");
       this.refreshLead(leadId);
       LeadMemory.refreshSoon();
+      if (button.dataset.outcome === "lost") LeadLoss.watch(leadId);
     } catch (error) {
       this.busy = false;
       $$("#memoryModalBody button").forEach((el) => (el.disabled = false));

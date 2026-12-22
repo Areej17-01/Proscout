@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from agents.loss_analyzer import analyze_bg
 from database.models import Lead, Message, OutreachSequence
 from services.notifier import notify_bg
 from services.crm_sync import sync_bg
@@ -196,6 +197,7 @@ async def stop_sequence(db: AsyncSession, sequence: OutreachSequence, reason: st
     if reason == "unsubscribed": notify_bg("unsubscribed", None, {"lead_id": str(sequence.lead_id)})
     if reason == "unsubscribed": sync_bg("unsubscribed", None, sequence.lead_id)
     if reason == "unsubscribed": memory_bg("outcome", None, sequence.lead_id, "Contact unsubscribed; sequence stopped")
+    if reason == "unsubscribed": analyze_bg(sequence.lead_id, "unsubscribed")
     return sequence
 
 
@@ -220,6 +222,7 @@ async def record_outcome(db: AsyncSession, lead: Lead, outcome: str) -> Outreach
     notify_bg("outcome", lead.user_id, {"lead_id": str(lead.id), "outcome": outcome, "stopped_sequence": sequence is not None})
     sync_bg("outcome", lead.user_id, lead.id, outcome=outcome)
     memory_bg("outcome", lead.user_id, lead.id, OUTCOME_TEXT[outcome], meta={"outcome": outcome})
+    if outcome != "meeting_booked": analyze_bg(lead.id, "not_interested" if outcome == "lost" else "unsubscribed")  # a logged unsubscribe reply arrives as "replied"
     return sequence
 
 

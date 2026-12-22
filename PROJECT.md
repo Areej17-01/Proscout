@@ -101,7 +101,7 @@ Stores every inbound and outbound interaction in Pinecone (or Qdrant locally) wi
 
 ### 9. Lost Deal Analyzer Agent
 
-Triggers from HubSpot closed-lost webhooks, pulls conversation history, touchpoints, persona data, and call transcripts, then writes structured loss reports to Notion and outcome patterns to PostgreSQL.
+Runs when a lead is marked Not interested or unsubscribes, and on demand. Code computes the facts from PostgreSQL, the model interprets numbered sources and must cite them, and code rejects reasons the data does not support. Loss patterns are plain counts, and a report can be sent to Notion. Planned: HubSpot closed-lost triggers and call transcripts.
 
 ### 10. CRM Logger Agent
 
