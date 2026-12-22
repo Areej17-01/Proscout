@@ -19,7 +19,7 @@ that reads like it came from your best rep, then sends it safely from your own s
 ![Clerk](https://img.shields.io/badge/Auth-Clerk-6C47FF?logo=clerk&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-black)
 
-[Features](#features) · [How it works](#how-it-works) · [Quickstart](#quickstart) · [API](#api-reference) · [Configuration](#configuration) · [Roadmap](#roadmap)
+[Features](#features) · [How it works](#how-it-works) · [Skills](#skills-for-claude-code) · [Quickstart](#quickstart) · [API](#api-reference) · [Configuration](#configuration) · [Roadmap](#roadmap)
 
 <br/>
 
@@ -355,6 +355,20 @@ flowchart TB
 
 ---
 
+## Skills for Claude Code
+
+Don't want to run a server? Proscout's agents are also available as **standalone skills** for Claude Code and other AI agents. They use the same prompts and safety rules, need no database, and work with just built-in web search (your own API keys are optional).
+
+```bash
+cp -r skills/* ~/.claude/skills/
+```
+
+Then ask: *"Find companies showing buying intent for my product"* or *"Research acme.com and write a cold email to their VP Sales."*
+
+Skills: `outbound-pipeline` · `generate-icp` · `find-buying-signals` · `research-lead` · `build-persona` · `write-cold-email` · `write-followup` · `analyze-lost-deal`. See [skills/README.md](skills/README.md).
+
+---
+
 ## Quickstart
 
 ### Prerequisites
@@ -581,6 +595,7 @@ proscout/
 ├── schemas/           # Pydantic request/response models
 ├── alembic/           # Database migrations
 ├── frontend/          # Web console (no build step)
+├── skills/            # Standalone Claude Code skills (no server needed)
 ├── scripts/           # a2a_demo_client.py and helpers
 ├── workers/           # Celery background tasks
 ├── tests/             # Unit tests
