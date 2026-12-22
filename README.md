@@ -514,9 +514,9 @@ No public endpoint sends, approves, or deletes, and none returns email addresses
 | `GET` | `/v1/pipeline/runs/{id}` | `pipeline:run` |
 | `GET` | `/v1/leads/{id}/drafts` | `drafts:read` |
 
-Interactive docs: `/api/public/docs`.
+Interactive docs: `/api/public/docs`. Full guide: [docs/public-api.md](docs/public-api.md).
 
-**Outbound webhooks** cover 12 event types (lead, pipeline, email, reply, signals, and more). They are
+**Outbound webhooks** cover 12 event types (email sent, replies, outcomes, pipeline results, signals, and more). They are
 signed with `X-Proscout-Signature: t=...,v1=<HMAC-SHA256>` and retried with backoff. Endpoints that
 keep failing are switched off, and private or internal addresses are rejected.
 
@@ -584,7 +584,7 @@ proscout/
 ├── scripts/           # a2a_demo_client.py and helpers
 ├── workers/           # Celery background tasks
 ├── tests/             # Unit tests
-├── docs/              # Architecture, agents, integrations, evaluation
+├── docs/              # Architecture, agents, integrations, evaluation, memory, public API
 └── main.py            # Application entrypoint
 ```
 
@@ -611,7 +611,7 @@ proscout/
 - [ ] Salesforce and Pipedrive sync
 - [ ] Calendar booking (Cal.com, Calendly)
 
-See [`docs/`](docs/) for architecture and design notes.
+See [`docs/`](docs/) for [architecture](docs/architecture.md), [agents](docs/agents.md), [integrations](docs/integrations.md), [evaluation](docs/evaluation.md), [memory](docs/memory.md), and the [public API](docs/public-api.md).
 
 ---
 
