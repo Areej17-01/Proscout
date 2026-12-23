@@ -373,7 +373,7 @@ Skills: `outbound-pipeline` · `generate-icp` · `find-buying-signals` · `resea
 
 ### Prerequisites
 - Python 3.11+
-- PostgreSQL 16 and Redis 7 (or `docker compose up redis postgres`)
+- PostgreSQL 16 and Redis 7 (or run everything with Docker, below)
 - An AI provider (OpenRouter, OpenAI or Gemini key, or Ollama running locally)
 - API keys for Apollo, Prospeo, Tavily, and Clerk
 
@@ -401,6 +401,28 @@ uvicorn main:app --reload
 | `http://localhost:8000/app` | Web console |
 | `http://localhost:8000/docs` | Interactive API docs |
 | `http://localhost:8000/healthz` | Health check |
+
+### Run with Docker
+
+```bash
+cp .env.example .env               # fill in your keys
+docker compose up --build          # web app + Celery worker + Redis, at http://localhost:8000/app
+```
+
+- **Startup:** the web container applies database migrations (`alembic upgrade head`) before it
+  starts serving.
+- **Health:** a health check runs on `/healthz`.
+- **Secrets:** they come from `.env` at run time and are never built into the image.
+- **Local Postgres:** add `--profile localdb` and set
+  `DATABASE_URL=postgresql://proscout:proscout@postgres:5432/proscout`.
+- **Port:** if 8000 is taken, run `PROSCOUT_PORT=8010 docker compose up`.
+- **One image, two roles:**
+  - `docker run --env-file .env -p 8000:8000 proscout` runs the web app.
+  - `docker run --env-file .env proscout worker` runs the background worker.
+  - Plain `docker run --env-file` keeps quote characters, so write values in `.env` without
+    quotes. `docker compose` handles quotes.
+- **Run one web container per database.** The scheduler, the signal scans, webhook delivery and the
+  API rate limiter all live in that process.
 
 ### Run checks
 

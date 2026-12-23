@@ -1,0 +1,30 @@
+# Secrets never go into the image: pass them at run time (--env-file .env or the host's settings).
+.env
+.env.*
+!.env.example
+
+# Version control, caches and local state
+.git
+.gitignore
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.venv
+venv
+qdrant_data
+*.log
+*.err.log
+*.out.log
+
+# Not needed to run the app
+tests
+docs
+skills
+.agents
+.claude
+PROJECT.md
+docker-compose.yml
+Dockerfile
+.dockerignore
