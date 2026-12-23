@@ -21,6 +21,9 @@ class SlackIntegrationResponse(BaseModel):
     connected: bool
     webhook_masked: str | None = None
     events: SlackEvents = Field(default_factory=SlackEvents)
+    via_oauth: bool = False  # connected with "Connect with Slack" (one-click sign-in)
+    channel: str | None = None
+    team_name: str | None = None
 
 
 class SlackIntegrationUpdate(BaseModel):

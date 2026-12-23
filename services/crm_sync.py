@@ -36,6 +36,7 @@ from database.connection import AsyncSessionLocal
 from database.models import AgentRun, CrmLink, Lead, LeadProfile, Message, UserIntegration
 from integrations.hubspot_client import HubSpotClient, HubSpotError
 
+from services.oauth import hubspot_access_token
 logger = logging.getLogger(__name__)
 
 PROVIDER = "hubspot"
@@ -452,7 +453,8 @@ async def _sync_locked(user_id: UUID, lead_id: UUID, event: str, config: dict, m
                 )
             company_name = (profile.get("company_name") or lead.company_name or "").strip() or None
 
-            async with HubSpotClient(config["access_token"]) as client:
+            token = await hubspot_access_token(user_id) or config["access_token"]  # refreshes one-click tokens
+            async with HubSpotClient(token) as client:
                 # 1. company
                 ids["company_id"] = await _sync_company(
                     client, db, user_id, lead, profile, hub_id, ids["company_id"], actions

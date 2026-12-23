@@ -6,7 +6,7 @@
     <meta name="description" content="Proscout autonomous outbound sales console." />
     <title>Proscout Console</title>
     <link rel="icon" type="image/svg+xml" href="./assets/logo.svg" />
-    <link rel="stylesheet" href="./console.css?v=20261222c" />
+    <link rel="stylesheet" href="./console.css?v=20261223b" />
   </head>
   <body data-auth-page="app">
     <div class="app-loading" id="appLoading">
@@ -465,26 +465,8 @@
           </section>
 
           <section class="section" id="section-guide">
-            <div class="section-header"><h2>Guide</h2></div>
-            <div class="guide-timeline">
-              <article class="guide-step"><span>1</span><div><h3>Connect Your Integrations</h3><p>Start in Settings -> Integrations. Connect Gmail for email outreach, Apollo.io for lead enrichment, HubSpot to sync your CRM, Slack for alerts, Notion for playbooks, and WhatsApp for multi-channel outreach. You don't need all of them to start: Gmail and Apollo are enough to run your first campaign.</p><em>Feature available in: Feature 5 - Integrations</em></div></article>
-              <article class="guide-step"><span>2</span><div><h3>Create a Campaign</h3><p>Go to Campaigns and click New Campaign. Give it a name and write your Ideal Customer Profile (ICP): describe exactly who you are targeting by industry, company size, region, job titles, and the problem you solve for them. This ICP is what the agents use to score and prioritize leads.</p><em>Feature available in: Feature 3 - Campaigns</em></div></article>
-              <article class="guide-step"><span>3</span><div><h3>Add Leads</h3><p>Go to Leads and add leads manually or import a CSV. At minimum you need a company name and domain. Everything else, from contact details to tech stack and pain points, gets filled in automatically by the Lead Researcher agent in the next step.</p><em>Feature available in: Feature 4 - Leads</em></div></article>
-              <article class="guide-step"><span>4</span><div><h3>Run the Lead Researcher Agent</h3><p>Select a lead and click Research. The Lead Researcher agent calls Apollo.io and Clearbit to enrich the company with firmographic data, finds a decision maker contact when Apollo returns one, detects likely tools, and adds AI sales insights. Results are cached for 30 days so you never spend Apollo credits twice for the same domain.</p><em>Feature available in: Feature 5 - Lead Researcher</em></div></article>
-              <article class="guide-step"><span>5</span><div><h3>Build the Persona</h3><p>After research, click Build Persona. The Persona Builder agent reads the decision maker's LinkedIn posts, writing style, and role context to understand how they communicate and what they care about. It scores them on five dimensions: communication style, pain intensity, decision authority, budget likelihood, and preferred channel.</p><em>Feature available in: Feature 6 - Persona Builder</em></div></article>
-              <article class="guide-step"><span>6</span><div><h3>Generate Outreach</h3><p>Click Write Message. The Message Writer agent uses the lead profile, persona, and your campaign playbook to write three outreach variants: direct, question-based, and value-led. It picks the right channel based on the lead's region and persona. Review the variants and approve one before sending.</p><em>Feature available in: Feature 7 - Message Writer</em></div></article>
-              <article class="guide-step"><span>7</span><div><h3>Send and Track</h3><p>Click Send. The Outreach Executor sends via Gmail or WhatsApp, logs the activity to HubSpot, and notifies your Slack channel. You can track open rates, clicks, and replies in the Messages section. The Follow-up Scheduler automatically queues follow-ups based on engagement, so no manual reminders are needed.</p><em>Feature available in: Feature 8-11 - Outreach</em></div></article>
-              <article class="guide-step"><span>8</span><div><h3>Watch the Signals Feed</h3><p>The Signal Watcher agent runs in the background and monitors hiring spikes, funding announcements, competitor reviews, and tech stack changes. When it detects buying intent at a company, it appears in your Signals feed with a strength score. You can approve it to automatically kick off the research pipeline.</p><em>Feature available in: Feature 15 - Signal Watcher</em></div></article>
-              <article class="guide-step"><span>9</span><div><h3>Review Lost Deals</h3><p>When you mark a lead Not interested, or a contact unsubscribes, the Lost Deal Analyzer writes a report from what Proscout recorded: emails, opens, replies and your notes. Every claim links to its source. The Insights page lists the reports and counts patterns across them, and you can send a report to Notion.</p><em>Feature available in: Feature 18 - Lost Deal Analyzer</em></div></article>
-              <article class="guide-step"><span>10</span><div><h3>Read the Analytics</h3><p>The Analytics section shows campaign performance, agent run history, cache hit rates, token usage, and message quality scores from the evaluation framework. Use this to understand what is working and where the pipeline needs tuning.</p><em>Feature available in: Feature 19 - Analytics</em></div></article>
-            </div>
-
-            <article class="faq-card">
-              <h2>Frequently Asked Questions</h2>
-              <div class="faq-item"><h3>Do I need all integrations connected to use Proscout?</h3><p>No. You can start with just Gmail and Apollo.io to run your first full pipeline. HubSpot, Notion, Slack, and WhatsApp add depth but are not required to get started.</p></div>
-              <div class="faq-item"><h3>Does Proscout send emails automatically without my approval?</h3><p>By default, the Message Writer generates drafts and waits for your approval before sending. You can enable auto-send per campaign once you trust the output quality.</p></div>
-              <div class="faq-item"><h3>How does the memory system work?</h3><p>Proscout uses three memory layers. Redis caches lead profiles for 30 days so enrichment APIs are not called twice. Pinecone or Qdrant stores every conversation as embeddings so follow-ups always have full context. PostgreSQL stores outcome patterns so the system learns which approaches work over time.</p></div>
-            </article>
+            <div class="section-header"><h2>Guide</h2><p class="guide-sub">A checklist that follows your real progress. Click any step to see what it does.</p></div>
+            <div id="guideRoot"></div>
           </section>
         </div>
       </main>
@@ -968,12 +950,13 @@
     <script src="./clerk-config.js?v=20261213a" defer></script>
     <script src="./auth.js?v=20261213a" defer></script>
     <script src="./charts.js?v=20261220b" defer></script>
-    <script src="./console.js?v=20261222a" defer></script>
+    <script src="./console.js?v=20261223b" defer></script>
     <script src="./memory.js?v=20261221a" defer></script>
     <script src="./ai-settings.js?v=20261217a" defer></script>
     <script src="./insights.js?v=20261217a" defer></script>
     <script src="./evaluation.js?v=20261220h" defer></script>
     <script src="./whatsapp.js?v=20261221b" defer></script>
     <script src="./developers.js?v=20261222b" defer></script>
+    <script src="./guide.js?v=20261223a" defer></script>
   </body>
 </html>

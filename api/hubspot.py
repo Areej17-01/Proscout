@@ -34,6 +34,8 @@ from services.crm_sync import (
     sync_lead,
 )
 
+from services.oauth import OAuthError, hubspot_access_token, revoke
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
@@ -69,6 +71,7 @@ def _response(row: UserIntegration | None) -> HubSpotIntegrationResponse:
         create_deals=bool(config.get("create_deals", True)),
         log_notes=bool(config.get("log_notes", True)),
         pipeline=pipeline,
+        via_oauth=config.get("auth") == "oauth",
     )
 
 
@@ -154,6 +157,8 @@ async def put_hubspot(
         "create_deals": payload.create_deals if payload.create_deals is not None else previous.get("create_deals", True),
         "log_notes": payload.log_notes if payload.log_notes is not None else previous.get("log_notes", True),
     }
+    if previous.get("auth") == "oauth":
+        await revoke("hubspot", previous)  # a pasted token replaces a one-click connection
     row = await _save(db, user, row, config)
     return _response(row)
 
@@ -185,9 +190,17 @@ async def test_hubspot(
     if not is_connected(row):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="HubSpot is not connected")
     config = dict(row.config or {})
-    found = await _inspect_token(config["access_token"])
+    try:
+        token = await hubspot_access_token(user.id) or config["access_token"]
+    except OAuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.message) from None
+    await db.refresh(row)  # a refresh may have saved new tokens
+    config = dict(row.config or {})
+    found = await _inspect_token(token)
     for key in ("hub_id", "ui_domain", "scopes", "pipeline_id", "pipeline_label", "stage_new", "stage_booked", "stage_lost"):
         config[key] = found.get(key)
+    if found.get("scopes") is None and config.get("auth") == "oauth":
+        config["scopes"] = (row.config or {}).get("scopes")  # OAuth tokens can't report scopes; keep the granted list
     config["stage_labels"] = found.get("stage_labels") or {}
     row = await _save(db, user, row, config)
     return _response(row)
@@ -200,6 +213,7 @@ async def delete_hubspot(
 ) -> Response:
     row = await get_hubspot_integration(db, user.id)
     if row is not None:
+        await revoke("hubspot", dict(row.config or {}))  # one-click connections are revoked at HubSpot too
         await db.delete(row)
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

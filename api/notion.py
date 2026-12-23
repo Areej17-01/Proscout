@@ -83,6 +83,7 @@ def _integration_response(row: UserIntegration | None) -> NotionIntegrationRespo
         bot_name=config.get("bot_name"),
         token_masked=mask_token(token),
         reports_page=reports_page(row),
+        via_oauth=config.get("auth") == "oauth",
     )
 
 
