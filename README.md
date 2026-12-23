@@ -134,7 +134,7 @@ locally), so later drafts remember what was already said.
 
 ### 🔗 Integrations
 Slack notifications, HubSpot CRM logging, Notion playbooks and loss reports, and consent-based
-WhatsApp conversations through Twilio (dry run and sandbox modes included).
+WhatsApp conversations through Twilio. Slack, HubSpot, and Notion connect with **one-click sign-in**.
 
 </td>
 <td valign="top">
@@ -577,6 +577,7 @@ All settings live in `.env`. See [`.env.example`](.env.example) for the full lis
 | `HUBSPOT_UI_DOMAIN` · `NOTION_API_VERSION` | HubSpot links and Notion API version (tokens are entered in Settings) |
 | `EVAL_JUDGE_MODEL` · `EVAL_DAILY_RUN_CAP` · `EVAL_MAX_WRITER_CASES` · `EVAL_CONCURRENCY` | Evaluation judge and limits |
 | `WHATSAPP_MODE` · `WHATSAPP_TEST_NUMBERS` · `WHATSAPP_DAILY_SEND_CAP` | `dry_run`, `sandbox`, or `live`; Twilio credentials are entered in Settings |
+| `SLACK_CLIENT_ID` · `HUBSPOT_CLIENT_ID` · `NOTION_CLIENT_ID` (+ `_CLIENT_SECRET`) · `OAUTH_STATE_SECRET` | One-click **Connect with Slack / HubSpot / Notion** (OAuth sign-in). Blank = paste a token instead ([setup](docs/integrations.md#one-click-connect-sign-in-instead-of-pasting-keys)) |
 | `PUBLIC_API_RATE_LIMIT_PER_MIN` · `WEBHOOK_MAX_ENDPOINTS` · `WEBHOOK_DELIVERY_ENABLED` | Public API rate limit and outbound webhooks |
 
 ---

@@ -19,6 +19,7 @@ from schemas.integrations import (
     SlackTestResponse,
 )
 from services.notifier import PROVIDER, events_with_defaults, get_slack_integration
+from services.oauth import revoke
 
 router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 
@@ -32,6 +33,9 @@ def _response(row: UserIntegration | None) -> SlackIntegrationResponse:
         connected=bool(row is not None and row.enabled and url),
         webhook_masked=mask_webhook(url),
         events=SlackEvents(**events_with_defaults(config.get("events"))),
+        via_oauth=config.get("auth") == "oauth",
+        channel=config.get("channel"),
+        team_name=config.get("team_name"),
     )
 
 
@@ -57,6 +61,8 @@ async def put_slack(
         if not is_slack_webhook_url(url):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=NOT_A_WEBHOOK)
         config["webhook_url"] = url
+        for key in ("auth", "channel", "team_name", "access_token"):  # a pasted URL replaces a sign-in
+            config.pop(key, None)
     elif not config.get("webhook_url"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=NOT_A_WEBHOOK)
 
@@ -101,6 +107,7 @@ async def delete_slack(
 ) -> Response:
     row = await get_slack_integration(db, user.id)
     if row is not None:
+        await revoke("slack", dict(row.config or {}))  # one-click connections are revoked at Slack too
         await db.delete(row)
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

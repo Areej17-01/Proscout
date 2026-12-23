@@ -37,6 +37,7 @@ from api.whatsapp import dev_whatsapp_router, integration_router as whatsapp_int
 from api.webhooks_twilio import router as twilio_webhook_router
 from api.a2a import router as a2a_router
 from api.developers import router as developers_router
+from api.oauth import router as oauth_router
 from api.public_api import public_app
 from services.api_keys import flush_all_usage
 from services.webhooks import delivery_enabled as webhook_delivery_enabled, webhook_delivery_loop
@@ -150,6 +151,7 @@ app.include_router(lead_whatsapp_router)
 app.include_router(dev_whatsapp_router)
 app.include_router(twilio_webhook_router)
 app.include_router(developers_router)
+app.include_router(oauth_router)  # one-click Connect for Slack, HubSpot, Notion
 app.include_router(a2a_router)  # /.well-known/agent-card.json and POST /a2a
 app.mount("/api/public", public_app)  # Public API sub-app with its own docs at /api/public/docs
 

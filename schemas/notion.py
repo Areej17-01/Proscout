@@ -19,6 +19,7 @@ class NotionIntegrationResponse(BaseModel):
     bot_name: str | None = None
     token_masked: str | None = None
     reports_page: ReportsPage | None = None
+    via_oauth: bool = False  # connected with "Connect with Notion" (one-click sign-in)
 
 
 class NotionConnect(BaseModel):

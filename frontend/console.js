@@ -62,6 +62,9 @@ function setSection(name) {
   if (sectionName === "leads") {
     Leads.init();
   }
+  if (sectionName === "guide" && typeof GuidePage !== "undefined") {
+    GuidePage.load();
+  }
   if (sectionName === "agents") {
     AgentsDashboard.start();
     PipelineRuns.start();
@@ -2987,6 +2990,102 @@ const SLACK_EVENT_LABELS = {
   send_problem: "Email could not be sent",
 };
 
+/* One-click Connect (OAuth sign-in) for Slack, HubSpot and Notion. When the server has the
+   provider's client id and secret, the card shows "Connect with X"; pasting a token stays
+   available under a "Use ... instead" link. */
+const OAUTH_NOTES = {
+  slack: "You'll sign in to Slack and pick the channel for alerts. Nothing to copy or paste.",
+  hubspot: "You'll sign in to HubSpot and approve access. Proscout renews the connection automatically.",
+  notion: "You'll sign in to Notion and choose which pages Proscout can read.",
+};
+
+const OAuthConnect = {
+  providers: null,
+  starting: null,
+  manualOpen: {},
+
+  async load() {
+    try {
+      this.providers = await apiFetch("/oauth/providers");
+    } catch {
+      this.providers = {};
+    }
+    SlackSettings.render();
+    HubSpotSettings.render();
+    NotionSettings.render();
+  },
+
+  block(provider, manualSummary, manualHtml) {
+    const info = this.providers?.[provider];
+    if (!info) return manualHtml; // still loading, or the server is older
+    if (info.ready) {
+      const busy = this.starting === provider;
+      return `
+        <div class="oauth-connect">
+          <button class="btn-filled oauth-btn" type="button" data-oauth-connect="${provider}" ${busy ? "disabled" : ""}>
+            ${busy ? '<span class="btn-spinner"></span>Opening ' + escapeHtml(info.label) + "..." : "Connect with " + escapeHtml(info.label)}
+          </button>
+          <p class="oauth-note">${escapeHtml(OAUTH_NOTES[provider] || "")}</p>
+        </div>
+        <details class="oauth-manual" data-oauth-manual="${provider}" ${this.manualOpen[provider] ? "open" : ""}><summary>${escapeHtml(manualSummary)}</summary>${manualHtml}</details>`;
+    }
+    return `${manualHtml}
+      <details class="oauth-setup">
+        <summary>Turn on one-click Connect with ${escapeHtml(info.label)}</summary>
+        <p>${escapeHtml(info.problem || "")}</p>
+        <p>${escapeHtml(info.setup_help)} <a href="${escapeHtml(info.setup_url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(info.label)} developer settings</a></p>
+        <div class="oauth-redirect"><code>${escapeHtml(info.redirect_uri)}</code>
+          <button class="btn-ghost" type="button" data-oauth-copy="${escapeHtml(info.redirect_uri)}">Copy</button></div>
+      </details>`;
+  },
+
+  async start(provider) {
+    this.starting = provider;
+    this.rerender(provider);
+    try {
+      const { url } = await apiFetch(`/oauth/${provider}/start`, { method: "POST" });
+      window.location.assign(url);
+    } catch (error) {
+      this.starting = null;
+      this.rerender(provider);
+      showToast(error.message, null, { error: true });
+    }
+  },
+
+  rerender(provider) {
+    ({ slack: SlackSettings, hubspot: HubSpotSettings, notion: NotionSettings })[provider]?.render();
+  },
+
+  /* The provider sends the browser back to console.html?connected=slack (or ?oauth_error=...). */
+  handleReturn() {
+    const q = new URLSearchParams(window.location.search);
+    const connected = q.get("connected");
+    const error = q.get("oauth_error");
+    if (!connected && !error) return;
+    const label = { slack: "Slack", hubspot: "HubSpot", notion: "Notion" }[connected || q.get("provider")] || "The integration";
+    if (connected) showToast(`${label} connected`);
+    else showToast(`${label}: ${error}`, null, { error: true });
+    window.history.replaceState(null, "", window.location.pathname);
+    setSection("settings");
+    setSettingsPanel("integrations");
+  },
+};
+
+// Keep "Use a token instead" open across re-renders (toggle doesn't bubble, so capture it).
+document.addEventListener("toggle", (event) => {
+  const key = event.target?.dataset?.oauthManual;
+  if (key) OAuthConnect.manualOpen[key] = event.target.open;
+}, true);
+
+document.addEventListener("click", (event) => {
+  const connect = event.target.closest("[data-oauth-connect]");
+  if (connect) OAuthConnect.start(connect.dataset.oauthConnect);
+  const copy = event.target.closest("[data-oauth-copy]");
+  if (copy) {
+    navigator.clipboard?.writeText(copy.dataset.oauthCopy).then(() => showToast("Copied"), () => {});
+  }
+});
+
 const SlackSettings = {
   status: null,
   loadFailed: false,
@@ -3121,6 +3220,7 @@ const SlackSettings = {
     if (!this.status.connected) {
       card.innerHTML = `
         <div class="email-settings-head"><strong>Slack</strong><small>Pipeline alerts in your channel</small></div>
+        ${OAuthConnect.block("slack", "Use a webhook URL instead", `
         <ol class="slack-steps">
           <li>Create a Slack app from scratch at <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener noreferrer">api.slack.com/apps</a>.</li>
           <li>Turn on <strong>Incoming Webhooks</strong>, then add a webhook to your channel.</li>
@@ -3138,6 +3238,7 @@ const SlackSettings = {
           </div>
           <p class="field-error" id="slackConnectError" role="alert">${escapeHtml(this.connectError)}</p>
         </div>
+        `)}
       `;
       return;
     }
@@ -3148,7 +3249,10 @@ const SlackSettings = {
         <strong>Slack</strong>
         <span class="email-mode-badge connected">Connected</span>
       </div>
-      <div class="email-settings-row"><span>Webhook</span><strong>${escapeHtml(this.status.webhook_masked || "")}</strong></div>
+      ${this.status.via_oauth
+        ? `<div class="email-settings-row"><span>Channel</span><strong>${escapeHtml(this.status.channel || "Your channel")}${this.status.team_name ? ` in ${escapeHtml(this.status.team_name)}` : ""}</strong></div>
+           <div class="email-settings-row"><span>Connected with</span><strong>Slack sign-in</strong></div>`
+        : `<div class="email-settings-row"><span>Webhook</span><strong>${escapeHtml(this.status.webhook_masked || "")}</strong></div>`}
       <fieldset class="slack-events">
         <legend>Send an alert when</legend>
         ${Object.entries(SLACK_EVENT_LABELS)
@@ -3359,6 +3463,7 @@ const HubSpotSettings = {
     if (!this.status.connected) {
       card.innerHTML = `
         <div class="email-settings-head"><strong>HubSpot</strong><small>Log companies, contacts, deals and emails</small></div>
+        ${OAuthConnect.block("hubspot", "Use an access token instead", `
         <ol class="slack-steps">
           <li>Create a developer account and a developer test account at <a href="https://developers.hubspot.com" target="_blank" rel="noopener noreferrer">developers.hubspot.com</a> and use the test account's token while Proscout is in test mode.</li>
           <li>In that account go to <strong>Development &gt; Keys &gt; Service keys</strong> and click <strong>Create service key</strong>.</li>
@@ -3382,6 +3487,7 @@ const HubSpotSettings = {
           </div>
           <p class="field-error" id="hubspotConnectError" role="alert">${escapeHtml(this.connectError)}</p>
         </div>
+        `)}
       `;
       return;
     }
@@ -3393,7 +3499,9 @@ const HubSpotSettings = {
         <span class="email-mode-badge connected">Connected</span>
       </div>
       <div class="email-settings-row"><span>Account</span><strong>Hub ID ${escapeHtml(s.hub_id || "")}</strong></div>
-      <div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>
+      ${s.via_oauth
+        ? `<div class="email-settings-row"><span>Connected with</span><strong>HubSpot sign-in (renews automatically)</strong></div>`
+        : `<div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>`}
       ${this.scopesLine()}
       ${this.pipelineLine()}
       <fieldset class="slack-events">
@@ -3640,6 +3748,7 @@ const NotionSettings = {
     if (!this.status.connected) {
       card.innerHTML = `
         <div class="email-settings-head"><strong>Notion</strong><small>Playbooks and loss reports</small></div>
+        ${OAuthConnect.block("notion", "Use an integration token instead", `
         <ol class="slack-steps">
           <li>Go to <a href="https://www.notion.so/my-integrations" target="_blank" rel="noopener noreferrer">notion.so/my-integrations</a> and create a <strong>New integration</strong>. To send loss reports to Notion, give it the <strong>Insert content</strong> capability.</li>
           <li>Copy the <strong>Internal Integration Token</strong>.</li>
@@ -3658,6 +3767,7 @@ const NotionSettings = {
           <p class="field-error" id="notionConnectError" role="alert">${escapeHtml(this.connectError)}</p>
         </div>
         <p class="email-settings-muted">Proscout only writes to Notion when you send a loss report.</p>
+        `)}
       `;
       return;
     }
@@ -3668,7 +3778,9 @@ const NotionSettings = {
         <span class="email-mode-badge connected">Connected</span>
       </div>
       <div class="email-settings-row"><span>Workspace</span><strong>${escapeHtml(s.workspace_name || s.bot_name || "Connected workspace")}</strong></div>
-      <div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>
+      ${s.via_oauth
+        ? `<div class="email-settings-row"><span>Connected with</span><strong>Notion sign-in</strong></div>`
+        : `<div class="email-settings-row"><span>Token</span><strong>${escapeHtml(s.token_masked || "")}</strong></div>`}
       ${notionReportsRow(s)}
       ${
         this.confirmingDisconnect
@@ -6708,6 +6820,8 @@ function bootConsole() {
   NotionSettings.load();
   if (typeof WhatsAppSettings !== "undefined") WhatsAppSettings.load();
   Playbooks.load();
+  OAuthConnect.load();
+  OAuthConnect.handleReturn();
   Signals.loadBadge();
   checkApiHealth();
   window.setInterval(checkApiHealth, 30000);

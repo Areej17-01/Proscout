@@ -21,6 +21,7 @@ class HubSpotIntegrationResponse(BaseModel):
     create_deals: bool = True
     log_notes: bool = True
     pipeline: HubSpotPipeline | None = None
+    via_oauth: bool = False  # connected with "Connect with HubSpot" (one-click sign-in)
 
 
 class HubSpotConnect(BaseModel):
