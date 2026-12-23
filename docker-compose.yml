@@ -1,54 +1,81 @@
+# Proscout with Docker.
+#
+#   docker compose up --build              web app + Celery worker + Redis (database from .env, e.g. Neon)
+#   docker compose --profile localdb up    also start a local Postgres; then set in .env:
+#                                          DATABASE_URL=postgresql://proscout:proscout@postgres:5432/proscout
+#   docker compose --profile qdrant up     also start a Qdrant server; then set QDRANT_URL=http://qdrant:6333
+#
+# Secrets come from .env at run time; they are never baked into the image.
+
+x-app: &app
+  build: .
+  image: proscout:latest
+  env_file:
+    - .env
+  environment:
+    # Inside Docker, Redis is the "redis" service, not localhost.
+    REDIS_URL: redis://redis:6379/0
+    # Embedded Qdrant memory store and model cache live on the shared volume.
+    QDRANT_PATH: /data/qdrant
+  volumes:
+    - proscout_data:/data
+  depends_on:
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
 services:
-  api:
-    build: .
-    command: uvicorn proscout.api.main:app --host 0.0.0.0 --port 8000 --reload
-    env_file:
-      - .env
+  web:
+    <<: *app
+    command: ["web"]   # runs "alembic upgrade head", then the app
     ports:
-      - "8000:8000"
-    volumes:
-      - .:/app
-    depends_on:
-      - redis
-      - postgres
+      - "${PROSCOUT_PORT:-8000}:8000"   # PROSCOUT_PORT=8010 docker compose up, if 8000 is taken
 
   worker:
-    build: .
-    command: celery -A proscout.workers.celery_app.celery_app worker --loglevel=info
-    env_file:
-      - .env
-    volumes:
-      - .:/app
-    depends_on:
-      - redis
-      - postgres
+    <<: *app
+    command: ["worker"]  # lead research when ENVIRONMENT=production
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      QDRANT_PATH: /data/qdrant-worker   # embedded Qdrant allows one process per folder
+    healthcheck:
+      disable: true
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
-
-  # Optional: conversation memory search. Set QDRANT_URL=http://localhost:6333 in .env.
-  # No password, so it is only reachable from this machine.
-  qdrant:
-    image: qdrant/qdrant:v1.20.1
-    ports:
-      - "127.0.0.1:6333:6333"
-    volumes:
-      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   postgres:
+    profiles: ["localdb"]
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: proscout
       POSTGRES_USER: proscout
       POSTGRES_PASSWORD: proscout
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proscout"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional Qdrant server for conversation memory. No password, so it is bound to this machine.
+  qdrant:
+    profiles: ["qdrant"]
+    image: qdrant/qdrant:v1.20.1
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
 
 volumes:
-  qdrant_data:
+  proscout_data:
   postgres_data:
-
+  qdrant_data:
